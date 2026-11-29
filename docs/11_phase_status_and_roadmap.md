@@ -64,7 +64,7 @@ This document records (a) which implementation phases are complete for the **loc
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass (exit 0) |
-| `npm test` | pass — 34 test files, 387 tests |
+| `npm test` | pass — 34 test files, 396 tests |
 | `npm run build` | pass (exit 0) |
 | `npm run evaluate` | pass (exit 0) |
 | `node scripts/benchmark-smoke.mjs` | pass (exit 0) |
@@ -123,10 +123,11 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Preserves source IDs, filenames, and contentHash metadata for all formats.
   - Reports malformed, unsupported, empty, or unreadable documents explicitly (never silently dropped).
   - Tests added for HTML/JSON/CSV/PDF buffers via `ingestBuffer`.
-- **22.2 HTTP Document Lifecycle Endpoints**
-  - Add `POST /documents` endpoint to `src/server.ts` accepting multipart/form-data document uploads with tenant-scoped ingestion.
-  - Add `DELETE /documents/:documentId` endpoint enforcing fail-closed tenant authorization (tenant-owned documents only).
+- **22.2 HTTP Document Lifecycle Endpoints** — Complete
+  - Added `POST /documents` endpoint to `src/server.ts` accepting multipart/form-data document uploads with tenant-scoped ingestion (already existed; tests added).
+  - Added `DELETE /documents/:documentId` endpoint enforcing fail-closed tenant authorization (tenant-owned documents only) (already existed; tests added).
   - Both endpoints integrate with the ingestion lifecycle tracker and erasure cascade from Phase 18.
+  - Tests added: successful upload/indexing, missing boundary (400), missing file field (400), no trusted principal (401), successful erasure, no principal (401), document not found (403), erasure service not configured (503).
 
 **Exit criteria:** HTML/JSON/CSV/PDF parse successfully with traceable metadata; `POST /documents` and `DELETE /documents/:documentId` enforce tenant isolation and return structured errors; tests pass.
 
@@ -138,10 +139,11 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
 
 #### Sub-phases:
 
-- **23.1 In-Process BM25 & Reciprocal Rank Fusion**
-  - Implement BM25 sparse retrieval over indexed chunk text in `src/retrieve.ts`.
-  - Add reciprocal-rank fusion (RRF) to combine dense vector scores and sparse BM25 scores into a single ranked result set.
-  - Preserve dense-only path as the default baseline; hybrid mode enabled only when explicitly opted in.
+- **23.1 In-Process BM25 & Reciprocal Rank Fusion** — Complete
+  - BM25 sparse retrieval in `src/sparse-store.ts` (`SparseMemoryStore` with BM25_K1=1.2, BM25_B=0.75 scoring; `upsert`, `query`, `deleteByDocumentId`).
+  - Reciprocal-rank fusion (RRF) in `src/retrieve.ts` (`multiSourceRRF`) combining dense + sparse results into a single ranked set.
+  - Dense-only path preserved as default; hybrid mode enabled only when `hybridOptions.enabled === true` AND a `sparseStore` is provided.
+  - Tests: `tests/sparse-store.test.ts` (9 tests), `tests/retrieve-hybrid.test.ts` (6 tests).
 - **23.2 Multi-Query Expansion Hook**
   - Add `queryExpander` interface to `src/retrieve.ts` that produces variant queries from a user query.
   - Include content-hash deduplication to avoid re-retrieving identical variant queries.
