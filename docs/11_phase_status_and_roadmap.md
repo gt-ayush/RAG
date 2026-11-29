@@ -257,10 +257,11 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Preserves system/user/evidence separation: the UI labels answers as "grounded in retrieved evidence" and never re-interprets evidence as instructions.
   - Follows modern-web-guidance `forms` (semantic `<form>`, `<label>` `for`/`id`, `required`, validate on submit) and `accessible-error-announcement` (`aria-invalid` synced with `:user-invalid`, `data-error` → `aria-describedby` only while invalid, focus first invalid field on error).
 
-- **27.3 Results & citations display**
-  - Render retrieved source chunks with document metadata (source, page, section).
-  - Show citation IDs mapped to source documents with traceable links.
-  - Indicate insufficient-context states explicitly; avoid unsupported claims.
+- **27.3 Results & citations display** — Complete
+  - Render retrieved source chunks with document metadata (source, page/section, chunkId) as a semantic ordered `<ol>` of citations (ranked results).
+  - Show citation IDs mapped to source documents with traceable anchor links (`#cite-<chunkId>`) so each citation is directly linkable.
+  - Indicate insufficient-context states explicitly ("Insufficient retrieved evidence…") and avoid unsupported claims (answer labeled "Grounded in retrieved evidence").
+  - Follows modern-web-guidance `accessibility` (semantic `<main>` landmark, skip link, ordered list for ranked citations, proper heading hierarchy, focus-visible focus rings, 24px+ touch targets).
 
 - **27.4 Document upload interface**
   - Add file upload form calling `POST /documents` (Phase 22 endpoint).
