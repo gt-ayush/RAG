@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { EmbeddingProvider } from './embeddings.js';
 import { validateQueryEmbedding } from './embeddings.js';
 import type {
@@ -60,6 +61,18 @@ export interface RetrieverDependencies {
   sparseStore?: SparseVectorStore;
   /** Options controlling hybrid (dense + sparse) retrieval. Default: dense only. */
   hybridOptions?: HybridRetrievalOptions;
+}
+
+/**
+ * `queryExpander` is an alias for `QueryTransformer`: it produces variant
+ * queries from a user query (rewrite/decompose/expand). Kept as a separate
+ * exported name for readability in retrieval configuration.
+ */
+export type QueryExpander = QueryTransformer;
+
+/** Hash a string to a stable content hash for deduplication. */
+function hashText(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
 function authDenied(message: string): Result<never> {
@@ -194,10 +207,11 @@ export async function retrieve(
     try {
       const transformed = await deps.queryTransformer(request.text, options);
       if (transformed.ok && transformed.value.variants.length > 0) {
-        const seen = new Set([request.text]);
+        const seen = new Set([hashText(request.text)]);
         const uniqueVariants = transformed.value.variants.filter((v) => {
-          if (seen.has(v)) return false;
-          seen.add(v);
+          const h = hashText(v);
+          if (seen.has(h)) return false;
+          seen.add(h);
           return true;
         });
         const limit = Math.max(1, options.maxVariants ?? 3) - 1;
