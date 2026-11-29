@@ -19,13 +19,17 @@ export interface ParsedDocument {
   issues: readonly ValidationIssue[];
 }
 
-/** Supported file extensions for parsing. */
+/** Supported text-based file extensions for parsing (read as UTF-8 text). */
 const SUPPORTED_TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.text',  // plain text
   '.html', '.htm',                      // HTML
   '.json',                              // JSON
   '.csv',                               // CSV
-  '.pdf',                               // PDF
+]);
+
+/** Supported binary file extensions for parsing (read as Buffer). */
+const SUPPORTED_BINARY_EXTENSIONS = new Set([
+  '.pdf',                               // PDF (best-effort, uncompressed streams only)
 ]);
 
 function toDocumentId(sourcePath: string): string {
@@ -173,43 +177,23 @@ export async function parseSourceFile(sourcePath: string): Promise<ParsedDocumen
     };
   }
 
-  if (!SUPPORTED_TEXT_EXTENSIONS.has(ext)) {
+  if (!SUPPORTED_TEXT_EXTENSIONS.has(ext) && !SUPPORTED_BINARY_EXTENSIONS.has(ext)) {
     return {
       status: 'unsupported',
       source: resolved,
       issues: [
         {
           path: resolved,
-          message: `unsupported file format "${ext || '(none)'}"; supported baseline formats: ${[...SUPPORTED_TEXT_EXTENSIONS].join(', ')}`,
+          message: `unsupported file format "${ext || '(none)'}"; supported baseline formats: ${[...SUPPORTED_TEXT_EXTENSIONS, ...SUPPORTED_BINARY_EXTENSIONS].join(', ')}`,
         },
       ],
     };
   }
 
   try {
-    // PDF requires binary reading; other formats are read as text
-    if (ext === '.pdf') {
-      const raw = await readFile(resolved);
-      const content = parsePdf(raw);
-      if (content.trim().length === 0) {
-        return {
-          status: 'empty',
-          source: resolved,
-          issues: [{ path: resolved, message: 'document is empty or contains only whitespace' }],
-        };
-      }
-      const metadata = buildMetadata(resolved, content);
-      const document: Document = {
-        id: metadata.documentId,
-        content,
-        metadata,
-      };
-      return {
-        status: 'ok',
-        source: resolved,
-        document,
-        issues: [],
-      };
+    if (SUPPORTED_BINARY_EXTENSIONS.has(ext)) {
+      const buffer = await readFile(resolved);
+      return ingestBuffer(resolved, buffer);
     }
 
     // Text-based formats
@@ -260,6 +244,75 @@ export async function parseSourceFile(sourcePath: string): Promise<ParsedDocumen
       issues: [{ path: resolved, message }],
     };
   }
+}
+
+/** Options reserved for future binary-format parser configuration. */
+export interface IngestBufferOptions {
+  // Reserved for future binary parser options (e.g. PDF page range).
+}
+
+/**
+ * Parse a binary-format buffer into a Document without re-reading from disk.
+ * Used for zip-based binary formats (PDF, DOCX, XLSX, EML) that would be
+ * corrupted by a UTF-8 readFile. Dispatches to the format-specific parser by
+ * extension and reports unsupported, empty, or unreadable inputs explicitly.
+ */
+export async function ingestBuffer(
+  sourcePath: string,
+  buffer: Buffer,
+  options: IngestBufferOptions = {},
+): Promise<ParsedDocument> {
+  const resolved = path.resolve(sourcePath);
+  const ext = path.extname(resolved).toLowerCase();
+  void options; // reserved for future parser-specific configuration
+
+  let content: string;
+  try {
+    switch (ext) {
+      case '.pdf':
+        content = parsePdf(buffer);
+        break;
+      default:
+        return {
+          status: 'unsupported',
+          source: resolved,
+          issues: [
+            {
+              path: resolved,
+              message: `unsupported binary file format "${ext || '(none)'}"`,
+            },
+          ],
+        };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'failed to parse binary buffer';
+    return {
+      status: 'error',
+      source: resolved,
+      issues: [{ path: resolved, message }],
+    };
+  }
+
+  if (content.trim().length === 0) {
+    return {
+      status: 'empty',
+      source: resolved,
+      issues: [{ path: resolved, message: 'document is empty or contains only whitespace' }],
+    };
+  }
+
+  const metadata = buildMetadata(resolved, content);
+  const document: Document = {
+    id: metadata.documentId,
+    content,
+    metadata,
+  };
+  return {
+    status: 'ok',
+    source: resolved,
+    document,
+    issues: [],
+  };
 }
 
 export interface ChunkingOptions {
