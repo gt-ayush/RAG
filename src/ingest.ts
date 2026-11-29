@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import mammoth from 'mammoth';
 import type {
   Chunk,
   ChunkMetadata,
@@ -30,6 +31,7 @@ const SUPPORTED_TEXT_EXTENSIONS = new Set([
 /** Supported binary file extensions for parsing (read as Buffer). */
 const SUPPORTED_BINARY_EXTENSIONS = new Set([
   '.pdf',                               // PDF (best-effort, uncompressed streams only)
+  '.docx',                              // DOCX (WordprocessingML zip, text via mammoth)
 ]);
 
 function toDocumentId(sourcePath: string): string {
@@ -148,6 +150,16 @@ function parsePdf(content: Buffer): string {
     }
   }
   return textParts.join(' ');
+}
+
+/**
+ * Parse a DOCX buffer by extracting text from the wordprocessingML XML inside
+ * the DOCX zip using mammoth. Only body paragraph text is returned; headers,
+ * footers, tables, and images are not extracted in this baseline.
+ */
+async function parseDocx(buffer: Buffer): Promise<string> {
+  const result = await mammoth.extractRawText({ buffer });
+  return result.value ?? '';
 }
 
 /**
@@ -270,7 +282,10 @@ export async function ingestBuffer(
   try {
     switch (ext) {
       case '.pdf':
-        content = parsePdf(buffer);
+        content = await parsePdf(buffer);
+        break;
+      case '.docx':
+        content = await parseDocx(buffer);
         break;
       default:
         return {
