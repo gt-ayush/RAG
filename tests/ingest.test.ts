@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseSourceFile } from '../src/ingest.js';
+import { ingestBuffer, parseSourceFile } from '../src/ingest.js';
 
 async function makeTempDir(): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), 'rag-ingest-'));
@@ -160,5 +160,46 @@ describe('parseSourceFile', () => {
     expect(result.status).toBe('empty');
     expect(result.document).toBeUndefined();
     expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+});
+
+describe('ingestBuffer', () => {
+  const pdfBuffer = Buffer.from('%PDF-1.4\nstream\n(Hello PDF World)\nendstream\n%%EOF', 'latin1');
+
+  it('parses a PDF buffer and returns non-empty content with a contentHash', async () => {
+    const result = await ingestBuffer('/tmp/rag/document.pdf', pdfBuffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document).toBeDefined();
+    expect(result.document?.content).toContain('Hello PDF World');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports an empty PDF buffer as empty', async () => {
+    const result = await ingestBuffer('/tmp/rag/empty.pdf', Buffer.from('%PDF-1.4', 'utf8'));
+
+    expect(result.status).toBe('empty');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+
+  it('reports an unsupported binary format explicitly', async () => {
+    const result = await ingestBuffer('/tmp/rag/archive.zip', Buffer.from('PK\x03\x04', 'binary'));
+
+    expect(result.status).toBe('unsupported');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/unsupported binary file format/i);
+  });
+
+  it('dispatches .pdf files from disk through ingestBuffer', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'document.pdf');
+    await writeFile(file, pdfBuffer);
+
+    const result = await parseSourceFile(file);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Hello PDF World');
   });
 });
