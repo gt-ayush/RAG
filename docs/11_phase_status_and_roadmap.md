@@ -64,7 +64,7 @@ This document records (a) which implementation phases are complete for the **loc
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass (exit 0) |
-| `npm test` | pass — 34 test files, 376 tests |
+| `npm test` | pass — 34 test files, 387 tests |
 | `npm run build` | pass (exit 0) |
 | `npm run evaluate` | pass (exit 0) |
 | `node scripts/benchmark-smoke.mjs` | pass (exit 0) |
@@ -102,12 +102,13 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - `sources` event preserves citation IDs (chunkId, sourceId, source) so clients can map citations to source documents.
   - Falls back gracefully with `error`/`done` events when `streamGenerate` is not available on the model.
   - Added 7 tests in `tests/server.test.ts` (SSE events, error when streaming unavailable, 401/403/429/400 fail-closed, citation ID preservation).
-- **21.3 Post-Generation Citation Verifier**
-  - Implement a deterministic citation checker in `src/generate.ts` that verifies every `[chunk-id]` citation in generated text against the retrieved chunk set.
-  - Reject or flag citations that reference chunk IDs not present in the retrieval results (hallucinated citation detection).
-  - Add tests confirming injection of fake citation IDs is rejected.
+- **21.3 Post-Generation Citation Verifier** — Complete
+  - Implemented `verifyCitations(text, context)` in `src/generate.ts` that parses `[chunk-id]` citations from generated text and checks them against the retrieved chunk set.
+  - Added `extractCitedChunkIds(text)` helper to extract bracketed citation tokens.
+  - Wired into `generateGroundedAnswer`: hallucinated citations (from text `[chunk-id]` and model `citedChunkIds`) are reported in `ignoredCitationIds` and excluded from returned citations.
+  - Added tests confirming injection of fake citation IDs is rejected, plus dedup/empty-context edge cases.
 
-**Exit criteria:** Streaming endpoint returns SSE events with correct event types (21.2 complete); citation verification rejects non-retrieved chunk IDs (21.3 pending); fail-closed authorization enforced before streaming (complete); tests pass.
+**Exit criteria:** Streaming endpoint returns SSE events with correct event types (21.2 complete); citation verification rejects non-retrieved chunk IDs (21.3 complete); fail-closed authorization enforced before streaming (complete); tests pass.
 
 ---
 
@@ -117,10 +118,11 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
 
 #### Sub-phases:
 
-- **22.1 Multi-Format Parsers**
-  - Add `ingestBuffer` to `src/ingest.ts` supporting HTML (`.html`), JSON/CSV (`.json`, `.csv`), and PDF (`.pdf` page-aware extraction).
-  - Preserve source IDs, filenames, page/section offsets, and ingestion metadata for all formats.
-  - Report malformed, unsupported, empty, or partially unreadable documents explicitly (do not silently drop).
+- **22.1 Multi-Format Parsers** — Complete
+  - Added `ingestBuffer` to `src/ingest.ts` supporting HTML (`.html`), JSON/CSV (`.json`, `.csv`), PDF (`.pdf`), plus DOCX, EML, XLSX from Phase 26.
+  - Preserves source IDs, filenames, and contentHash metadata for all formats.
+  - Reports malformed, unsupported, empty, or unreadable documents explicitly (never silently dropped).
+  - Tests added for HTML/JSON/CSV/PDF buffers via `ingestBuffer`.
 - **22.2 HTTP Document Lifecycle Endpoints**
   - Add `POST /documents` endpoint to `src/server.ts` accepting multipart/form-data document uploads with tenant-scoped ingestion.
   - Add `DELETE /documents/:documentId` endpoint enforcing fail-closed tenant authorization (tenant-owned documents only).
