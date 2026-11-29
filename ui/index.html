@@ -27,7 +27,24 @@
         padding: 1rem;
       }
       .container { max-width: 800px; margin: 0 auto; }
-      h1 { font-size: 1.5rem; margin-block-end: 1rem; }
+
+      /* Responsive layout: stack on mobile, side-by-side forms on desktop */
+      .layout-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 1rem;
+      }
+      .layout-grid > * { grid-column: 1 / -1; }
+
+      @media (min-width: 640px) {
+        .layout-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+        .layout-grid > .full { grid-column: 1 / -1; }
+        .layout-grid > .results { grid-column: 1 / -1; }
+      }
+
+      h1 { font-size: clamp(1.5rem, 1rem + 4vw, 2rem); margin-block-end: 1rem; }
       p { margin: 0 0 1rem; }
 
       /* --- Form (modern-web-guidance: forms) --- */
@@ -185,7 +202,8 @@
       <h1 id="page-title">RAG Query</h1>
       <p id="form-hint">Enter a question to search your documents. Answers are grounded in retrieved evidence, shown with citations.</p>
 
-      <form id="query-form" novalidate aria-labelledby="form-hint">
+      <div class="layout-grid">
+        <form id="query-form" novalidate aria-labelledby="form-hint">
         <div class="field">
           <label for="query">Question</label>
           <input
@@ -268,11 +286,12 @@
         <p class="status ok" id="context-status"></p>
         <div id="context-details"></div>
       </div>
+      </div>
 
       <div id="error-banner" class="error-banner" hidden></div>
 
       <main id="main" aria-label="Query results">
-        <div class="results" id="results" hidden>
+        <div class="results full" id="results" hidden>
           <h2>Answer</h2>
           <p class="status" id="answer-status" hidden></p>
           <div id="answer" aria-live="polite"></div>
