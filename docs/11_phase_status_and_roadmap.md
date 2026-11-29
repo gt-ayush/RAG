@@ -278,11 +278,12 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Sanitizes tenant/residency data before DOM injection to prevent XSS.
   - Follows modern-web-guidance `forms` and `accessibility` (semantic `<label>` `for`/`id`, `required`, `e.preventDefault()`, focus-visible rings).
 
-- **27.6 Responsive layout & accessibility**
-  - Mobile-first responsive design (stack on small screens, side-by-side on desktop).
-  - Keyboard navigation and focus management.
-  - Basic ARIA labels and semantic HTML.
-  - Touch targets sized appropriately (44px minimum).
+- **27.6 Responsive layout & accessibility** — Complete
+  - Mobile-first responsive design: CSS Grid stacks forms on small screens, side-by-side on desktop (`@media (min-width: 640px)`); results take full width on both.
+  - Keyboard navigation and focus management: logical tab order, `:focus-visible` focus rings on all controls, no positive `tabindex` values.
+  - Basic ARIA labels and semantic HTML: `<main>`, `<form>`, `<label for>`, `<ol>`, skip link, `aria-describedby`, `aria-invalid`, `aria-live`.
+  - Touch targets ≥ 48px (exceeds 44px minimum) via `min-height` and `@media (pointer: coarse)` bump to 52px.
+  - Responsive typography via `clamp()`; dynamic viewport units not needed (no fixed vh/vw usage).
 
 **Exit criteria:** UI can submit queries and display grounded answers with citations; document upload works; layout is responsive and accessible; no new UI framework added without explicit justification; typecheck/build/tests pass.
 
