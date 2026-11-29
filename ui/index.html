@@ -239,6 +239,36 @@
         <div id="upload-details"></div>
       </div>
 
+      <!-- Tenant & context view (subphase 5) -->
+      <h2 id="context-heading">Tenant &amp; context</h2>
+      <p id="context-hint">View the current tenant context, residency region, and quota status. Tenant identity is enforced server-side.</p>
+
+      <form id="context-form" novalidate aria-labelledby="context-heading">
+        <div class="field">
+          <label for="tenant-id">Tenant ID</label>
+          <input
+            type="text"
+            id="tenant-id"
+            name="tenantId"
+            placeholder="e.g. tenant-a"
+            data-error="tenant-error"
+            aria-describedby="tenant-help"
+          />
+          <span id="tenant-help" class="hint">Your trusted tenant identity (set server-side).</span>
+          <span id="tenant-error" class="error-msg">Please enter a tenant ID.</span>
+        </div>
+
+        <div class="field" style="margin-block-end: 0;">
+          <button type="submit">Check residency &amp; quota</button>
+        </div>
+      </form>
+
+      <div id="context-error-banner" class="error-banner" hidden></div>
+      <div id="context-result" hidden>
+        <p class="status ok" id="context-status"></p>
+        <div id="context-details"></div>
+      </div>
+
       <div id="error-banner" class="error-banner" hidden></div>
 
       <main id="main" aria-label="Query results">
@@ -275,6 +305,15 @@
         const uploadResult = document.getElementById('upload-result');
         const uploadStatus = document.getElementById('upload-status');
         const uploadDetails = document.getElementById('upload-details');
+
+        /* --- Tenant & context elements (subphase 5) --- */
+        const contextForm = document.getElementById('context-form');
+        const tenantIdInput = document.getElementById('tenant-id');
+        const tenantError = document.getElementById('tenant-error');
+        const contextErrorBanner = document.getElementById('context-error-banner');
+        const contextResult = document.getElementById('context-result');
+        const contextStatus = document.getElementById('context-status');
+        const contextDetails = document.getElementById('context-details');
 
         /* --- accessible-error-announcement: sync aria-invalid with :user-invalid --- */
         const linkError = (el, shown) => {
@@ -500,6 +539,85 @@
         }
 
         uploadForm.addEventListener('submit', handleUploadSubmit);
+
+        /* --- Tenant & context handlers (subphase 5) --- */
+        function clearContextErrors() {
+          tenantError.textContent = '';
+          tenantError.style.display = 'none';
+          contextErrorBanner.hidden = true;
+          contextErrorBanner.textContent = '';
+          contextResult.hidden = true;
+          tenantIdInput.setAttribute('aria-invalid', 'false');
+          linkError(tenantIdInput, false);
+        }
+
+        function showContextFieldError(message) {
+          tenantError.textContent = message;
+          tenantError.style.display = 'block';
+          tenantIdInput.setAttribute('aria-invalid', 'true');
+          linkError(tenantIdInput, true);
+          announcer.textContent = message;
+          tenantIdInput.focus();
+        }
+
+        function showContextServerError(message) {
+          contextErrorBanner.textContent = message;
+          contextErrorBanner.hidden = false;
+          announcer.textContent = message;
+        }
+
+        async function handleContextSubmit(event) {
+          event.preventDefault();
+          clearContextErrors();
+
+          const tenantId = tenantIdInput.value.trim();
+          if (!tenantId) {
+            showContextFieldError('Please enter a tenant ID.');
+            return;
+          }
+
+          const submitBtn = contextForm.querySelector('button[type="submit"]');
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Checking…';
+          contextResult.hidden = true;
+
+          try {
+            const residencyResponse = await fetch('/residency/check?tenantId=' + encodeURIComponent(tenantId));
+            if (!residencyResponse.ok) {
+              const err = await residencyResponse.json().catch(() => ({ error: { code: 'unknown', message: String(residencyResponse.status) } }));
+              showContextServerError(err.error?.message || 'Residency check failed (' + residencyResponse.status + ').');
+              submitBtn.disabled = false;
+              submitBtn.textContent = 'Check residency & quota';
+              return;
+            }
+            const residency = await residencyResponse.json();
+
+            const metricsResponse = await fetch('/metrics');
+            let metrics = {};
+            if (metricsResponse.ok) {
+              metrics = await metricsResponse.json();
+            }
+
+            contextResult.hidden = false;
+            contextStatus.textContent = 'Tenant context loaded.';
+            contextStatus.className = 'status ok';
+            contextDetails.innerHTML =
+              '<strong>Tenant ID:</strong> ' + escapeHtml(String(residency.tenantId)) + '<br>' +
+              '<strong>Region:</strong> ' + escapeHtml(String(residency.region)) + '<br>' +
+              '<strong>Residency allowed:</strong> ' + (residency.allowed ? 'Yes' : 'No') + '<br>' +
+              (residency.matchedRule ? '<strong>Matched rule:</strong> ' + escapeHtml(String(residency.matchedRule)) + '<br>' : '') +
+              '<strong>Total queries:</strong> ' + (metrics.queryCount ?? 0) + '<br>' +
+              '<strong>Total cost:</strong> $' + (metrics.totalCost ?? 0).toFixed(4);
+            announcer.textContent = 'Tenant context loaded for ' + escapeHtml(String(residency.tenantId)) + ', region ' + escapeHtml(String(residency.region)) + '.';
+          } catch (err) {
+            showContextServerError('Network error. Is the server running?');
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Check residency & quota';
+          }
+        }
+
+        contextForm.addEventListener('submit', handleContextSubmit);
       })();
     </script>
   </body>
