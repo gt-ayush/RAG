@@ -6,6 +6,7 @@ import { RateLimiter, RuntimeControls } from '../src/runtime-controls.js';
 import { CostMetricsTracker } from '../src/cost-tracking.js';
 import { createAuditLog } from '../src/audit.js';
 import { createErasureService, createResidencyPolicy } from '../src/erasure.js';
+import { IngestionLifecycleTracker } from '../src/ingestion-lifecycle.js';
 import { MemoryVectorStore } from '../src/memory-store.js';
 import type { AuditEventType } from '../src/types.js';
 import { makeAuthorizationPolicy } from '../src/authorization.js';
@@ -1283,6 +1284,28 @@ describe('HTTP server boundary', () => {
     });
   }
 
+  function requestMultipart(
+    port: number,
+    path: string,
+    body: string,
+    boundary: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<{ status: number; body: unknown }> {
+    return request(port, 'POST', path, undefined, body, {
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      ...extraHeaders,
+    });
+  }
+
+  function buildMultipartBody(fileName: string, content: string, boundary: string): string {
+    return `boundary=${boundary}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n` +
+      `\r\n` +
+      `${content}\r\n` +
+      `--${boundary}--\r\n`;
+  }
+
   function expectSseEvent(events: Array<{ event: string; data: unknown }>, eventType: string): { data: unknown } {
     const match = events.find((e) => e.event === eventType);
     expect(match).toBeDefined();
@@ -1434,5 +1457,188 @@ describe('HTTP server boundary', () => {
     expect(sources[0].chunkId).toBe('c1');
     expect(sources[0].sourceId).toBe('d1');
     expect(sources[0].source).toBe('d1.txt');
+  });
+
+  // ===== Phase 22.2: HTTP Document Lifecycle Endpoints =====
+
+  it('POST /documents uploads and indexes a document', async () => {
+    const store = new MemoryVectorStore(2);
+    const upsertSpy = vi.fn(async () => ({ ok: true }));
+    const tracker = new IngestionLifecycleTracker();
+    const recordIngestionSpy = vi.spyOn(tracker, 'recordIngestion');
+    const recordChunksSpy = vi.spyOn(tracker, 'recordChunks');
+
+    const { port, server, deps } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      embeddingProvider: {
+        model: 'test-embed',
+        dimensions: 2,
+        embedTexts: vi.fn(async (texts) => texts.map((_, i) => ({ chunkId: `c${i}`, model: 'test', dimensions: 2, vector: [0.5, 0.5] }))),
+      } as EmbeddingProvider,
+      vectorStore: {
+        kind: 'test',
+        dimensions: 2,
+        query: vi.fn(async () => ({ ok: true, value: [] })),
+        upsert: upsertSpy,
+      } as unknown as VectorStore,
+      ingestionLifecycleTracker: tracker,
+    });
+    servers.push(server);
+
+    const body = buildMultipartBody('policy.txt', 'Hello document content', 'test-boundary-123');
+    const res = await requestMultipart(port, '/documents', body, 'test-boundary-123');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, documentId: expect.any(String), chunksUpserted: expect.any(Number) });
+    expect(upsertSpy).toHaveBeenCalled();
+    expect(recordIngestionSpy).toHaveBeenCalled();
+    expect(recordChunksSpy).toHaveBeenCalled();
+  });
+
+  it('POST /documents rejects missing multipart boundary with 400', async () => {
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+    });
+    servers.push(server);
+
+    const res = await requestMultipart(port, '/documents', 'no boundary here', '');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: { code: 'bad_request' } });
+  });
+
+  it('POST /documents rejects missing file field with 400', async () => {
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+    });
+    servers.push(server);
+
+    const body = `boundary=test\r\n--test\r\nContent-Disposition: form-data; name="other"\r\n\r\nvalue\r\n--test--\r\n`;
+    const res = await requestMultipart(port, '/documents', body, 'test');
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: { code: 'bad_request' } });
+  });
+
+  it('POST /documents returns 401 when no trusted principal', async () => {
+    const { port, server } = await startTestServer({});
+    servers.push(server);
+
+    const body = buildMultipartBody('policy.txt', 'Hello document content', 'test-boundary-123');
+    const res = await requestMultipart(port, '/documents', body, 'test-boundary-123');
+    expect(res.status).toBe(401);
+    expect(res.body).toMatchObject({ error: { code: 'unauthorized' } });
+  });
+
+  it('POST /documents indexes an unknown-extension file as plain text', async () => {
+    const upsertSpy = vi.fn(async () => ({ ok: true }));
+    const tracker = new IngestionLifecycleTracker();
+    const recordIngestionSpy = vi.spyOn(tracker, 'recordIngestion');
+    const recordChunksSpy = vi.spyOn(tracker, 'recordChunks');
+
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      embeddingProvider: {
+        model: 'test-embed',
+        dimensions: 2,
+        embedTexts: vi.fn(async (texts) => texts.map((_, i) => ({ chunkId: `c${i}`, model: 'test', dimensions: 2, vector: [0.5, 0.5] }))),
+      } as EmbeddingProvider,
+      vectorStore: {
+        kind: 'test',
+        dimensions: 2,
+        query: vi.fn(async () => ({ ok: true, value: [] })),
+        upsert: upsertSpy,
+      } as unknown as VectorStore,
+      ingestionLifecycleTracker: tracker,
+    });
+    servers.push(server);
+
+    const body = buildMultipartBody('archive.xyz', 'binary garbage content', 'test-boundary-123');
+    const res = await requestMultipart(port, '/documents', body, 'test-boundary-123');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, documentId: expect.any(String), chunksUpserted: expect.any(Number) });
+    expect(upsertSpy).toHaveBeenCalled();
+    expect(recordIngestionSpy).toHaveBeenCalled();
+    expect(recordChunksSpy).toHaveBeenCalled();
+  });
+
+  it('DELETE /documents/:documentId erases a tracked document', async () => {
+    const store = new MemoryVectorStore(2);
+    await store.upsert([
+      {
+        chunk: {
+          id: 'c1',
+          documentId: 'doc-1',
+          content: 'content',
+          index: 0,
+          metadata: { documentId: 'doc-1', source: 'doc-1.txt', chunkId: 'c1', chunkIndex: 0 },
+        },
+        embedding: { chunkId: 'c1', model: 'test', dimensions: 2, vector: [1, 0] },
+      },
+    ]);
+    const tracker = new IngestionLifecycleTracker();
+    tracker.recordSource({
+      documentId: 'doc-1',
+      source: 'doc-1.txt',
+      contentHash: 'abc123',
+      chunkCount: 1,
+      ingestedAt: Date.now(),
+    });
+
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a', roles: ['admin'] },
+      erasureService: createErasureService(store),
+      ingestionLifecycleTracker: tracker,
+    });
+    servers.push(server);
+
+    const res = await request(port, 'DELETE', '/documents/doc-1');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, documentId: 'doc-1' });
+  });
+
+  it('DELETE /documents/:documentId returns 401 when no trusted principal', async () => {
+    const { port, server } = await startTestServer({
+      erasureService: createErasureService(new MemoryVectorStore(2)),
+    });
+    servers.push(server);
+
+    const res = await request(port, 'DELETE', '/documents/doc-1');
+    expect(res.status).toBe(401);
+    expect(res.body).toMatchObject({ error: { code: 'unauthorized' } });
+  });
+
+  it('DELETE /documents/:documentId returns 403 when document not found', async () => {
+    const tracker = new IngestionLifecycleTracker();
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      erasureService: createErasureService(new MemoryVectorStore(2)),
+      ingestionLifecycleTracker: tracker,
+    });
+    servers.push(server);
+
+    const res = await request(port, 'DELETE', '/documents/nonexistent');
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: { code: 'forbidden' } });
+  });
+
+  it('DELETE /documents/:documentId returns 503 when erasure service not configured', async () => {
+    const tracker = new IngestionLifecycleTracker();
+    tracker.recordSource({
+      documentId: 'doc-1',
+      source: 'doc-1.txt',
+      contentHash: 'abc123',
+      chunkCount: 1,
+      ingestedAt: Date.now(),
+    });
+
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      ingestionLifecycleTracker: tracker,
+    });
+    servers.push(server);
+
+    const res = await request(port, 'DELETE', '/documents/doc-1');
+    expect(res.status).toBe(503);
+    expect(res.body).toMatchObject({ error: { code: 'unavailable' } });
   });
 });
