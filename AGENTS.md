@@ -231,9 +231,9 @@ All 14 phases (54 sub-phases) are **complete for the local baseline**. "Complete
 | 24 — Distributed State & Prometheus Metrics | Complete | `src/prometheus.ts` `PrometheusExporter`, `GET /metrics` endpoint, tests pass. | `src/prometheus.ts`, `src/index.ts`, `tests/prometheus.test.ts` |
 | 25 — Live Credential Smoke Suite | Complete | Phase 25.1: `scripts/smoke-live.mjs`, `npm run smoke:live`, `--force` guard. Phase 25.2: docs sync complete. | `scripts/smoke-live.mjs`, `package.json`, `README.md`, `docs/11_phase_status_and_roadmap.md` |
 | 26 — Rich Document Parsing (Remaining Formats) | Complete | DOCX (mammoth), EML (mailparser), XLSX (SheetJS), HTML table parsing (regex); Buffer-based `ingestBuffer` read path; OCR excluded without authorization. All sub-phases tested with fixtures; typecheck/test/build pass. | `src/ingest.ts`, `src/mammoth.d.ts`, `src/xlsx.d.ts`, `tests/ingest.test.ts`, `docs/11_phase_status_and_roadmap.md` |
-| 27 — RAG User Interface | Planned | UI for querying, citations display, document upload, tenant/context views, responsive layout. No UI framework added without explicit justification per AGENTS.md §3. Calls existing HTTP endpoints only. | `docs/phases.md`, `docs/11_phase_status_and_roadmap.md` |
+| 27 — RAG User Interface | Partial | 27.1 UI project setup & foundation complete (no framework warranted per AGENTS.md §3; shared UI types in `ui/types.ts`; minimal HTML interface in `ui/index.html`; UI calls existing HTTP endpoints only). 27.2–27.6 not yet implemented. | `ui/types.ts`, `ui/index.html`, `docs/11_phase_status_and_roadmap.md` |
 
-**Total: 20 phases complete (baseline 0–20); phases 21, 22, 23, 24, 25, 26 complete; forward phase 27 planned.**
+**Total: 20 phases complete (baseline 0–20); phases 21, 22, 23, 24, 25, 26 complete; phase 27 subphase 1 complete (partial); forward phase 27.2–27.6 planned.**
 
 Detailed per-phase documentation (goals, sub-phases, exit criteria, artifacts, known limits) is in `docs/phases.md`. The forward roadmap and phase status table are in `docs/11_phase_status_and_roadmap.md`.
 
