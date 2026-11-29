@@ -1200,7 +1200,7 @@ describe('HTTP server boundary', () => {
     path: string,
     body?: unknown,
     extraHeaders?: Record<string, string>,
-  ): Promise<{ status: number; headers: Record<string, string>; events: Array<{ event: string; data: unknown }> }> {
+  ): Promise<{ status: number; headers: Record<string, string>; events: Array<{ event: string; data: unknown }>; body: unknown }> {
     return new Promise((resolve, reject) => {
       const headers: Record<string, string> = body ? { 'Content-Type': 'application/json' } : {};
       for (const [key, value] of Object.entries(extraHeaders ?? {})) {
@@ -1210,32 +1210,69 @@ describe('HTTP server boundary', () => {
         { hostname: '127.0.0.1', port, method, path, headers },
         (res) => {
           let data = '';
-          res.on('data', (chunk) => {
-            data += chunk;
-          });
-          res.on('end', () => {
+          let settled = false;
+          const settle = () => {
+            if (settled) return;
+            settled = true;
+            try {
+              res.destroy();
+            } catch {
+              // ignore
+            }
+            const contentType = res.headers['content-type'] ?? '';
+            const isSse = String(contentType).includes('text/event-stream');
             const events: Array<{ event: string; data: unknown }> = [];
-            let currentEvent = '';
-            for (const line of data.split('\n')) {
-              if (line.startsWith('event: ')) {
-                currentEvent = line.slice(7);
-              } else if (line.startsWith('data: ')) {
-                let parsed: unknown;
-                try {
-                  parsed = JSON.parse(line.slice(6));
-                } catch {
-                  parsed = line.slice(6);
+            let parsedBody: unknown = undefined;
+
+            if (isSse) {
+              let currentEvent = '';
+              for (const line of data.split('\n')) {
+                if (line.startsWith('event: ')) {
+                  currentEvent = line.slice(7);
+                } else if (line.startsWith('data: ')) {
+                  let parsed: unknown;
+                  try {
+                    parsed = JSON.parse(line.slice(6));
+                  } catch {
+                    parsed = line.slice(6);
+                  }
+                  events.push({ event: currentEvent, data: parsed });
+                  currentEvent = '';
                 }
-                events.push({ event: currentEvent, data: parsed });
-                currentEvent = '';
+              }
+            } else {
+              try {
+                parsedBody = data ? JSON.parse(data) : undefined;
+              } catch {
+                parsedBody = data;
               }
             }
+
             resolve({
               status: res.statusCode ?? 0,
               headers: res.headers as Record<string, string>,
               events,
+              body: parsedBody,
             });
+          };
+
+          res.on('data', (chunk) => {
+            data += chunk;
+            // Close the connection once we see the SSE 'done' event.
+            if (data.includes('event: done')) {
+              settle();
+            }
           });
+
+          res.on('end', () => {
+            if (!settled) settle();
+          });
+
+          // Safety net: never hang longer than 5 seconds.
+          const timer = setTimeout(() => {
+            if (!settled) settle();
+          }, 5000);
+          res.on('close', () => clearTimeout(timer));
         },
       );
       req.on('error', reject);
