@@ -64,7 +64,7 @@ This document records (a) which implementation phases are complete for the **loc
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass (exit 0) |
-| `npm test` | pass — 34 test files, 396 tests |
+| `npm test` | pass — 34 test files, 397 tests |
 | `npm run build` | pass (exit 0) |
 | `npm run evaluate` | pass (exit 0) |
 | `node scripts/benchmark-smoke.mjs` | pass (exit 0) |
@@ -144,10 +144,12 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Reciprocal-rank fusion (RRF) in `src/retrieve.ts` (`multiSourceRRF`) combining dense + sparse results into a single ranked set.
   - Dense-only path preserved as default; hybrid mode enabled only when `hybridOptions.enabled === true` AND a `sparseStore` is provided.
   - Tests: `tests/sparse-store.test.ts` (9 tests), `tests/retrieve-hybrid.test.ts` (6 tests).
-- **23.2 Multi-Query Expansion Hook**
-  - Add `queryExpander` interface to `src/retrieve.ts` that produces variant queries from a user query.
-  - Include content-hash deduplication to avoid re-retrieving identical variant queries.
-  - Include per-variant latency budgets and a bypass path when transformation is disabled.
+- **23.2 Multi-Query Expansion Hook** — Complete
+  - `queryExpander` type alias added to `src/retrieve.ts` (alias for `QueryTransformer`, which already implements variant generation via `createQueryTransformer` in `src/query-transform.ts`).
+  - Content-hash deduplication added to variant handling in `src/retrieve.ts` (SHA-256 hash of each variant to skip re-retrieval of identical variants).
+  - Per-variant latency budget via `timeoutMs` in `QueryTransformationOptions` (default 5000ms in `createQueryTransformer`, 1000ms in `retrieve`).
+  - Bypass path when transformation is disabled (no `queryTransformer` configured → original query only) and on transformer failure/empty output.
+  - Test added: `tests/retrieve-query-transform.test.ts` (content-hash dedup of identical variants).
 
 **Exit criteria:** Hybrid retrieval returns fused results; query expansion produces deduplicated variants; dense-only path remains available; tests pass.
 
