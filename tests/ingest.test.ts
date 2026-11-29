@@ -203,3 +203,150 @@ describe('ingestBuffer', () => {
     expect(result.document?.content).toContain('Hello PDF World');
   });
 });
+
+describe('parseDocx', () => {
+  function crc32(buf: Buffer): number {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < buf.length; i++) {
+      crc ^= buf[i];
+      for (let j = 0; j < 8; j++) {
+        crc = (crc >>> 1) ^ (0xedb88320 & (-(crc & 1) | 0));
+      }
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function buildDocxBuffer(files: Record<string, string>): Buffer {
+    const entries = Object.entries(files).map(([name, content]) => ({
+      name,
+      data: Buffer.from(content, 'utf8'),
+    }));
+
+    const parts: Buffer[] = [];
+    const centralDirParts: Buffer[] = [];
+
+    for (const entry of entries) {
+      const localHeaderOffset = parts.reduce((sum, part) => sum + part.length, 0);
+      const nameBuf = Buffer.from(entry.name, 'utf8');
+      const crc = crc32(entry.data);
+
+      // Local file header (stored, method 0)
+      const localHeader = Buffer.alloc(30);
+      localHeader.writeUInt32LE(0x04034b50, 0); // PK\x03\x04
+      localHeader.writeUInt16LE(20, 4); // version needed
+      localHeader.writeUInt16LE(0, 6); // flag
+      localHeader.writeUInt16LE(0, 8); // method = stored
+      localHeader.writeUInt16LE(0, 10); // mod time
+      localHeader.writeUInt16LE(0, 12); // mod date
+      localHeader.writeUInt32LE(crc, 14);
+      localHeader.writeUInt32LE(entry.data.length, 18); // compressed size
+      localHeader.writeUInt32LE(entry.data.length, 22); // uncompressed size
+      localHeader.writeUInt16LE(nameBuf.length, 26);
+      localHeader.writeUInt16LE(0, 28); // extra length
+
+      parts.push(localHeader, nameBuf, entry.data);
+
+      // Central directory header
+      const cdHeader = Buffer.alloc(46);
+      cdHeader.writeUInt32LE(0x02014b50, 0); // PK\x01\x02
+      cdHeader.writeUInt16LE(20, 4); // version made by
+      cdHeader.writeUInt16LE(20, 6); // version needed
+      cdHeader.writeUInt16LE(0, 8);
+      cdHeader.writeUInt16LE(0, 10); // method
+      cdHeader.writeUInt16LE(0, 12);
+      cdHeader.writeUInt16LE(0, 14);
+      cdHeader.writeUInt32LE(crc, 16);
+      cdHeader.writeUInt32LE(entry.data.length, 20);
+      cdHeader.writeUInt32LE(entry.data.length, 24);
+      cdHeader.writeUInt16LE(nameBuf.length, 28);
+      cdHeader.writeUInt16LE(0, 30);
+      cdHeader.writeUInt16LE(0, 32);
+      cdHeader.writeUInt16LE(0, 34); // disk start
+      cdHeader.writeUInt16LE(0, 36);
+      cdHeader.writeUInt32LE(0, 38); // external attr
+      cdHeader.writeUInt32LE(localHeaderOffset, 42);
+
+      centralDirParts.push(cdHeader, nameBuf);
+    }
+
+    const centralDir = Buffer.concat(centralDirParts);
+    const centralDirOffset = parts.reduce((sum, part) => sum + part.length, 0);
+
+    const cdEnd = Buffer.alloc(22);
+    cdEnd.writeUInt32LE(0x06054b50, 0); // PK\x05\x06
+    cdEnd.writeUInt16LE(0, 4); // disk
+    cdEnd.writeUInt16LE(0, 6); // cd disk
+    cdEnd.writeUInt16LE(entries.length, 8);
+    cdEnd.writeUInt16LE(entries.length, 10);
+    cdEnd.writeUInt32LE(centralDir.length, 12);
+    cdEnd.writeUInt32LE(centralDirOffset, 16);
+    cdEnd.writeUInt16LE(0, 20); // comment length
+
+    return Buffer.concat([...parts, centralDir, cdEnd]);
+  }
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>Hello DOCX World</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>`;
+
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docxRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>`;
+
+  function makeDocx(text: string): Buffer {
+    const documentXmlWithText = documentXml.replace('Hello DOCX World', text);
+    return buildDocxBuffer({
+      '[Content_Types].xml': contentTypes,
+      '_rels/.rels': rels,
+      'word/document.xml': documentXmlWithText,
+      'word/_rels/document.xml.rels': docxRels,
+    });
+  }
+
+  it('parses a DOCX buffer and returns non-empty content with a contentHash', async () => {
+    const buffer = makeDocx('Hello DOCX World');
+    const result = await ingestBuffer('/tmp/rag/document.docx', buffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document).toBeDefined();
+    expect(result.document?.content).toContain('Hello DOCX World');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports a DOCX with no text as empty', async () => {
+    const buffer = makeDocx('');
+    const result = await ingestBuffer('/tmp/rag/empty.docx', buffer);
+
+    expect(result.status).toBe('empty');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+
+  it('dispatches .docx files from disk through ingestBuffer', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'document.docx');
+    await writeFile(file, makeDocx('Hello DOCX World'));
+
+    const result = await parseSourceFile(file);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Hello DOCX World');
+  });
+});
