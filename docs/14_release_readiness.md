@@ -47,7 +47,7 @@ All 14 phases (54 sub-phases) of the local baseline were complete prior to phase
 | `src/index.ts` | Public entry point — exports all public types and functions | 0, 10–14, 16–20 |
 | `src/types.ts` | Shared domain/config/result types (documents, chunks, embeddings, retrieval, citations, config, authz, audit, embedding provider, LLM provider, reranker, vector store, sparse vector, resilience, ingestion lifecycle, erasure, residency, cost, drift, SLO, burn-in, evidence pack) | 0–20 |
 | `src/config.ts` | Env/config parsing and non-sensitive validation errors | 1, 10 |
-| `src/ingest.ts` | Document loading, parsing, and chunking (text formats only) | 2 |
+| `src/ingest.ts` | Document loading, parsing, and chunking (text + binary formats via ingestBuffer) | 2, 26 |
 | `src/embeddings.ts` | Embedding contracts/validation/helpers | 3 |
 | `src/embedding-provider.ts` | Generic OpenAI-compatible HTTP embeddings adapter | 10.1 |
 | `src/vector-store.ts` | Vector store contract | 3 |
@@ -228,10 +228,10 @@ The repository provides a working **local baseline library** suitable for contin
 
 ### 4.1 Ingestion Limits
 
-- Supported formats: `.txt`, `.md`, `.markdown`, `.text` (plain text), `.html`, `.htm` (HTML), `.json` (JSON), `.csv` (CSV), `.pdf` (PDF, best-effort text extraction from uncompressed streams only)
-- Unsupported formats: DOCX, EML, XLSX, OCR (image-to-text), table parsing with layout preservation
+- Supported formats: `.txt`, `.md`, `.markdown`, `.text` (plain text), `.html`, `.htm` (HTML), `.json` (JSON), `.csv` (CSV), `.pdf` (PDF, best-effort text extraction from uncompressed streams only), `.docx` (DOCX via mammoth), `.eml` (EML via mailparser), `.xlsx` (XLSX via SheetJS), HTML tables via regex grid conversion
+- Unsupported formats: OCR (image-to-text)
 - PDF parsing is best-effort: handles uncompressed content streams only; compressed streams or complex encodings may not extract text correctly
-- No binary file read path beyond PDF; DOCX/XLSX/EML are zip-based binary formats requiring Buffer-based parsing
+- Binary read path: `ingestBuffer(sourcePath, buffer)` reads binary formats (DOCX/XLSX/EML are zip-based) without corrupting them via UTF-8 readFile
 
 ### 4.2 Embedding/Store Limits
 - No real embedding, LLM, or vector-database adapters wired by default; `MemoryVectorStore` only; no durable persistence
