@@ -134,6 +134,14 @@ export type QueryTransformer = (
   options: QueryTransformationOptions,
 ) => Promise<Result<QueryTransformationResult>>;
 
+/**
+ * `queryExpander` is an alias for `QueryTransformer`: it produces variant
+ * queries from a user query (rewrite/decompose/expand). The two names refer
+ * to the same hook; `queryExpander` is kept for readability in retrieval
+ * configuration where the hook is used strictly for expansion.
+ */
+export type QueryExpander = QueryTransformer;
+
 export interface RetrievalResult {
   chunk: Chunk;
   /** Similarity/ranking score from retrieval/reranking; not a calibrated probability. */
