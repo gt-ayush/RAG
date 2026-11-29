@@ -268,6 +268,42 @@ describe('retrieve with query transformation', () => {
     expect(vectorStore.query).toHaveBeenCalledTimes(2);
   });
 
+  it('deduplicates identical variants via content hash', async () => {
+    const embeddingProvider = makeEmbeddingProvider({
+      'original query': [1, 0],
+      'variant a': [0, 1],
+    });
+    const vectorStore = makeVectorStore({
+      'original query': [
+        makeResult(makeChunk('c1', 'd1'), 0.9, 1),
+      ],
+      'variant a': [
+        makeResult(makeChunk('c1', 'd1'), 0.8, 1),
+      ],
+    });
+    // Transformer returns 'variant a' twice (exact duplicate string)
+    const queryTransformer = vi.fn(async () => ({
+      ok: true,
+      value: {
+        variants: ['variant a', 'variant a'],
+        applied: true,
+      },
+    }));
+
+    const deps = makeDeps({ embeddingProvider, vectorStore, queryTransformer });
+
+    const result = await retrieve({ text: 'original query', topK: 10 }, deps);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Exact duplicate variant is deduped via content hash: only retrieved once
+    expect(embeddingProvider.embedTexts).toHaveBeenCalledWith(
+      ['variant a', 'original query'],
+      'query',
+    );
+    expect(vectorStore.query).toHaveBeenCalledTimes(2);
+  });
+
   it('applies document allowlist after RRF merge', async () => {
 
     const embeddingProvider = makeEmbeddingProvider({
