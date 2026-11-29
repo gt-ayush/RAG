@@ -2,7 +2,12 @@ import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ingestBuffer, parseSourceFile } from '../src/ingest.js';
+import {
+  ingestBuffer,
+  parseSourceFile,
+  parseTableFromHtml,
+} from '../src/ingest.js';
+import * as XLSX from 'xlsx';
 
 async function makeTempDir(): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), 'rag-ingest-'));
@@ -390,5 +395,96 @@ describe('parseEml', () => {
 
     expect(result.status).toBe('ok');
     expect(result.document?.content).toContain('Hello EML World');
+  });
+});
+
+describe('parseXlsx', () => {
+  function makeXlsxBuffer(rows: string[][]): Buffer {
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Sheet1');
+    return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  }
+
+  it('parses an XLSX buffer and returns cell values with a contentHash', async () => {
+    const buffer = makeXlsxBuffer([
+      ['Name', 'Role'],
+      ['Alice', 'Engineer'],
+      ['Bob', 'Designer'],
+    ]);
+    const result = await ingestBuffer('/tmp/rag/document.xlsx', buffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document).toBeDefined();
+    expect(result.document?.content).toContain('Alice');
+    expect(result.document?.content).toContain('Engineer');
+    expect(result.document?.content).toContain('Bob');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports an XLSX with no sheets as empty', async () => {
+    const buffer = makeXlsxBuffer([[]]);
+    const result = await ingestBuffer('/tmp/rag/empty.xlsx', buffer);
+
+    expect(result.status).toBe('empty');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+
+  it('dispatches .xlsx files from disk through ingestBuffer', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'document.xlsx');
+    await writeFile(file, makeXlsxBuffer([['Alpha', 'Beta']]));
+
+    const result = await parseSourceFile(file);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Alpha');
+    expect(result.document?.content).toContain('Beta');
+  });
+});
+
+describe('parseTableFromHtml', () => {
+  const tableHtml = `<table>
+  <tr><th>Name</th><th>Role</th></tr>
+  <tr><td>Alice</td><td>Engineer</td></tr>
+  <tr><td>Bob</td><td>Designer</td></tr>
+</table>`;
+
+  it('converts an HTML table to markdown-style grid text', () => {
+    const grid = parseTableFromHtml(tableHtml);
+
+    expect(grid).toBe('Name | Role\nAlice | Engineer\nBob | Designer');
+  });
+
+  it('handles multiple tables separated by blank lines', () => {
+    const html = `${tableHtml}<table><tr><td>A</td><td>B</td></tr></table>`;
+    const grid = parseTableFromHtml(html);
+
+    expect(grid).toContain('Name | Role');
+    expect(grid).toContain('A | B');
+    expect(grid.split('\n\n').length).toBe(2);
+  });
+
+  it('returns an empty string when there are no tables', () => {
+    expect(parseTableFromHtml('<p>no table here</p>')).toBe('');
+  });
+
+  it('ingests an HTML file with a table as grid text', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'page.html');
+    await writeFile(
+      file,
+      `<html><body>${tableHtml}</body></html>`,
+      'utf8'
+    );
+
+    const result = await parseSourceFile(file);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Name | Role');
+    expect(result.document?.content).toContain('Alice | Engineer');
+    expect(result.document?.content).toContain('Bob | Designer');
   });
 });
