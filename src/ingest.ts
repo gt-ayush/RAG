@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import mammoth from 'mammoth';
+import { simpleParser } from 'mailparser';
 import type {
   Chunk,
   ChunkMetadata,
@@ -32,6 +33,7 @@ const SUPPORTED_TEXT_EXTENSIONS = new Set([
 const SUPPORTED_BINARY_EXTENSIONS = new Set([
   '.pdf',                               // PDF (best-effort, uncompressed streams only)
   '.docx',                              // DOCX (WordprocessingML zip, text via mammoth)
+  '.eml',                               // EML (RFC 822/MIME email, text via mailparser)
 ]);
 
 function toDocumentId(sourcePath: string): string {
@@ -163,6 +165,17 @@ async function parseDocx(buffer: Buffer): Promise<string> {
 }
 
 /**
+ * Parse an EML buffer by extracting the subject and plain-text body using
+ * mailparser. Attachments are listed by mailparser but not parsed; only the
+ * message body text is returned.
+ */
+async function parseEml(buffer: Buffer): Promise<string> {
+  const parsed = await simpleParser(buffer);
+  const parts = [parsed.subject ?? '', parsed.text ?? ''].filter(Boolean);
+  return parts.join('\n');
+}
+
+/**
  * Load and parse a single source file into a Document.
  * Reports unsupported, empty, missing, or unreadable inputs explicitly and does
  * not log document contents or secrets.
@@ -286,6 +299,9 @@ export async function ingestBuffer(
         break;
       case '.docx':
         content = await parseDocx(buffer);
+        break;
+      case '.eml':
+        content = await parseEml(buffer);
         break;
       default:
         return {
