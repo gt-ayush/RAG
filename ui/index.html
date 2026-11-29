@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RAG Query</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --surface: #f5f5f5;
+        --text: #1a1a1a;
+        --muted: #666666;
+        --border: #cccccc;
+        --focus: #0b57d0;
+      }
+      * { box-sizing: border-box; }
+      html { lang: en; }
+      body {
+        margin: 0;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        font-size: max(1rem, 1em);
+        line-height: 1.5;
+        color: var(--text);
+        background: var(--bg);
+        padding: 1rem;
+      }
+      .container { max-width: 800px; margin: 0 auto; }
+      h1 { font-size: 1.5rem; margin-block-end: 1rem; }
+      .search-form { display: flex; flex-direction: column; gap: 0.5rem; margin-block-end: 1.5rem; }
+      .field { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; margin-block-end: 1.5rem; }
+      label {
+        font-weight: 600;
+        font-size: 0.9rem;
+      }
+      input[type="search"], textarea {
+        font: inherit;
+        font-size: max(1rem, 1em);
+        padding: 0.75rem;
+        min-height: 48px;
+        width: 100%;
+        max-width: 100%;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg);
+      }
+      input[type="search"]:focus-visible, textarea:focus-visible {
+        outline: 3px solid var(--focus);
+        outline-offset: 2px;
+      }
+      button[type="submit"] {
+        font: inherit;
+        font-size: max(1rem, 1em);
+        padding: 0.75rem 1.5rem;
+        min-height: 48px;
+        background: var(--text);
+        color: var(--bg);
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      button[type="submit"]:disabled { opacity: 0.6; cursor: not-allowed; }
+      button[type="button"] {
+        font: inherit;
+        font-size: 0.9rem;
+        padding: 0.5rem 1rem;
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        cursor: pointer;
+        color: var(--muted);
+      }
+      .results { margin-top: 1.5rem; }
+      .results h2 { font-size: 1.1rem; margin-block-end: 0.5rem; }
+      .citation {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 0.75rem;
+        margin-block-end: 0.5rem;
+        font-size: 0.9rem;
+      }
+      .citation .source { font-weight: 600; margin-block-end: 0.25rem; }
+      .citation .chunk { color: var(--muted); }
+      .insufficient { color: var(--muted); font-style: italic; }
+      .status { margin-block-end: 0.5rem; font-weight: 600; }
+      .status.ok { color: #2e7d32; }
+      .status.error { color: #c62828; }
+      .error-msg { color: #c62828; font-size: 0.9rem; margin-block-end: 1rem; }
+      @media (pointer: coarse) {
+        input[type="search"], textarea, button[type="submit"], button[type="button"] {
+          min-height: 52px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>RAG Query</h1>
+      <p id="form-hint">Enter a question to search your documents. Answers are grounded in retrieved evidence with citations.</p>
+
+      <form id="query-form" novalidate aria-labelledby="form-hint">
+        <div class="field">
+          <label for="query">Question</label>
+          <input
+            type="search"
+            id="query"
+            name="query"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="done"
+            required
+            aria-describedby="query-help query-error"
+          />
+          <span id="query-help" class="hint">Ask anything about your indexed documents.</span>
+          <span id="query-error" class="error-msg" aria-live="polite"></span>
+        </div>
+
+        <div class="field" style="margin-block-end: 0;">
+          <label for="topK">Top K results</label>
+          <input type="number" id="topK" name="topK" value="5" min="1" max="20" />
+        </div>
+
+        <button type="submit">Ask</button>
+      </form>
+
+      <div class="results" id="results" hidden>
+        <h2>Answer</h2>
+        <div id="answer" aria-live="polite"></div>
+        <div id="citations"></div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const form = document.getElementById('query-form');
+        const queryInput = document.getElementById('query');
+        const topKInput = document.getElementById('topK');
+        const queryError = document.getElementById('query-error');
+        const results = document.getElementById('results');
+        const answerEl = document.getElementById('answer');
+        const citationsEl = document.getElementById('citations');
+
+        function clearError() {
+          queryError.textContent = '';
+          queryInput.setAttribute('aria-invalid', 'false');
+        }
+
+      function showError(message) {
+          queryError.textContent = message;
+          queryInput.setAttribute('aria-invalid', 'true');
+          queryInput.focus();
+      }
+
+        async function handleSubmit(event) {
+          event.preventDefault();
+          clearError();
+
+          const query = queryInput.value.trim();
+          if (!query) {
+            showError('Please enter a question.');
+            return;
+          }
+
+          const topK = parseInt(topKInput.value, 10) || 5;
+          const submitBtn = form.querySelector('button[type="submit"]');
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Asking…';
+          results.hidden = true;
+
+          try {
+            const response = await fetch('/query', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query, topK }),
+            });
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({ error: { code: 'unknown', message: String(response.status) } }));
+              showError(err.error?.message || 'Request failed.');
+              return;
+            }
+
+            const data = await response.json();
+            renderAnswer(data);
+          } catch (err) {
+            showError('Network error. Is the server running?');
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Ask';
+          }
+        }
+
+        function renderAnswer(data) {
+          const answer = data.answer;
+          results.hidden = false;
+
+          if (answer.insufficientContext || !answer.text) {
+            answerEl.innerHTML = '<span class="insufficient">Insufficient retrieved evidence to answer your question.</span>';
+          } else {
+            answerEl.textContent = answer.text;
+          }
+
+          citationsEl.innerHTML = '';
+          if (answer.citations && answer.citations.length > 0) {
+            const h2 = document.createElement('h2');
+            h2.textContent = 'Sources';
+            h2.style.fontSize = '1.1rem';
+            h2.style.marginBlockEnd = '0.5rem';
+            citationsEl.appendChild(h2);
+            for (const citation of answer.citations) {
+              const card = document.createElement('div');
+              card.className = 'citation';
+              card.innerHTML =
+                '<div class="source">' + escapeHtml(citation.source) + '</div>' +
+                '<div class="chunk">' + escapeHtml(citation.chunkId) + '</div>';
+              citationsEl.appendChild(card);
+            }
+          }
+        }
+
+        function escapeHtml(str) {
+          const div = document.createElement('div');
+          div.textContent = str;
+          return div.innerHTML;
+        }
+
+        form.addEventListener('submit', handleSubmit);
+      })();
+    </script>
+  </body>
+</html>
