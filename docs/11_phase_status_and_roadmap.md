@@ -64,7 +64,7 @@ This document records (a) which implementation phases are complete for the **loc
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass (exit 0) |
-| `npm test` | pass — 34 test files, 369 tests |
+| `npm test` | pass — 34 test files, 376 tests |
 | `npm run build` | pass (exit 0) |
 | `npm run evaluate` | pass (exit 0) |
 | `node scripts/benchmark-smoke.mjs` | pass (exit 0) |
@@ -96,16 +96,18 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Added `streamGenerate` method to the `LanguageModel` interface and `HttpLLMProvider` implementation that emits SSE-style chunk deltas from the provider's streaming endpoint.
   - SSE chunk parsing: strips `data: ` prefixes, handles `[DONE]` markers, skips malformed/non-content lines, handles connection errors with fail-closed fallback to non-streaming generate.
   - Added 8 tests in `tests/llm-provider.test.ts` (deltas, headers, malformed lines, non-ok response, connection error, timeout, contract).
-- **21.2 SSE Streaming Endpoint**
-  - Add `POST /query/stream` endpoint to `src/server.ts` that streams Server-Sent Events with event types `sources`, `token`, `done`, and `error`.
-  - Ensure authorization, rate limiting, quota, and residency checks run before any token is streamed (fail-closed).
-  - Preserve citation IDs in retrieved context so the client can map citations to source documents.
+- **21.2 SSE Streaming Endpoint** — Complete
+  - Added `POST /query/stream` endpoint to `src/server.ts` that streams Server-Sent Events with event types `sources`, `token`, `done`, and `error`.
+  - Authorization, rate limiting, quota, and residency checks run before any token is streamed (fail-closed).
+  - `sources` event preserves citation IDs (chunkId, sourceId, source) so clients can map citations to source documents.
+  - Falls back gracefully with `error`/`done` events when `streamGenerate` is not available on the model.
+  - Added 7 tests in `tests/server.test.ts` (SSE events, error when streaming unavailable, 401/403/429/400 fail-closed, citation ID preservation).
 - **21.3 Post-Generation Citation Verifier**
   - Implement a deterministic citation checker in `src/generate.ts` that verifies every `[chunk-id]` citation in generated text against the retrieved chunk set.
   - Reject or flag citations that reference chunk IDs not present in the retrieval results (hallucinated citation detection).
   - Add tests confirming injection of fake citation IDs is rejected.
 
-**Exit criteria:** Streaming endpoint returns SSE events with correct event types; citation verification rejects non-retrieved chunk IDs; fail-closed authorization enforced before streaming; tests pass.
+**Exit criteria:** Streaming endpoint returns SSE events with correct event types (21.2 complete); citation verification rejects non-retrieved chunk IDs (21.3 pending); fail-closed authorization enforced before streaming (complete); tests pass.
 
 ---
 
