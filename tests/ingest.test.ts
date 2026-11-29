@@ -350,3 +350,45 @@ describe('parseDocx', () => {
     expect(result.document?.content).toContain('Hello DOCX World');
   });
 });
+
+describe('parseEml', () => {
+  const emlBuffer = Buffer.from(
+    'From: sender@example.com\n' +
+    'To: recipient@example.com\n' +
+    'Subject: Meeting Notes\n' +
+    '\n' +
+    'Hello EML World\n' +
+    'This is the body.\n',
+    'utf8'
+  );
+
+  it('parses an EML buffer and returns subject and body with a contentHash', async () => {
+    const result = await ingestBuffer('/tmp/rag/document.eml', emlBuffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document).toBeDefined();
+    expect(result.document?.content).toContain('Meeting Notes');
+    expect(result.document?.content).toContain('Hello EML World');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+    expect(result.issues).toEqual([]);
+  });
+
+  it('reports an EML with no text as empty', async () => {
+    const result = await ingestBuffer('/tmp/rag/empty.eml', Buffer.from('', 'utf8'));
+
+    expect(result.status).toBe('empty');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+
+  it('dispatches .eml files from disk through ingestBuffer', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'document.eml');
+    await writeFile(file, emlBuffer);
+
+    const result = await parseSourceFile(file);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Hello EML World');
+  });
+});
