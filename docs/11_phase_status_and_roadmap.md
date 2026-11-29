@@ -249,11 +249,13 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Minimal HTML interface in `ui/index.html` following modern-web-guidance `forms` patterns: semantic `<form>`, `<label>` with `for`/`id`, `required`, `aria-describedby`, `e.preventDefault()` on AJAX submit, `aria-live` announcements, validate on submit.
   - UI code keeps provider SDK details out; calls `POST /query`, `POST /documents`, `GET /metrics` etc. only.
 
-- **27.2 Query interface**
-  - Add a query input form that calls the existing `POST /query` endpoint.
-  - Display grounded answers with citation references mapped to source documents.
-  - Handle insufficient-context responses and provider errors gracefully without overstating certainty.
-  - Preserve system/user/evidence separation in the UI layer.
+- **27.2 Query interface** — Complete
+  - Query input form calls the existing `POST /query` endpoint (AJAX, `e.preventDefault()`).
+  - Displays grounded answers with citation references mapped to source documents (source, page/section, chunkId).
+  - Handles insufficient-context responses explicitly (banner, no overstated certainty).
+  - Handles provider/network errors gracefully via a polite `aria-live` region and error banner (no crash, no silent failure).
+  - Preserves system/user/evidence separation: the UI labels answers as "grounded in retrieved evidence" and never re-interprets evidence as instructions.
+  - Follows modern-web-guidance `forms` (semantic `<form>`, `<label>` `for`/`id`, `required`, validate on submit) and `accessible-error-announcement` (`aria-invalid` synced with `:user-invalid`, `data-error` → `aria-describedby` only while invalid, focus first invalid field on error).
 
 - **27.3 Results & citations display**
   - Render retrieved source chunks with document metadata (source, page, section).
