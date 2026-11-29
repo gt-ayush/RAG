@@ -506,49 +506,45 @@ The following phases are planned future work. None are complete — they are tar
 
 ### Phase 26 — Rich Document Parsing (Remaining Formats)
 
-**Goal:** Extend `src/ingest.ts` to parse the ingestion formats that remain unsupported after Phase 22 (which covers HTML/JSON/CSV/PDF best-effort): DOCX, EML, XLSX, and table parsing with layout preservation. OCR is excluded pending explicit dependency authorization (paid API or heavy WASM binaries).
+**Goal:** Extend `src/ingest.ts` to parse the ingestion formats that remain unsupported after Phase 22 (which covers HTML/JSON/CSV/PDF best-effort): DOCX, EML, XLSX, and table parsing with layout preservation. OCR is excluded pending explicit dependency authorization (paid API or heavy WASM binaries). All sub-phases complete.
 
-**Prerequisite:** Dependency authorization for `pdf-parse`, `mammoth`, `xlsx`, `mailparser`, or `cheerio` per AGENTS.md §10/§16.1. None of these are installed; adding them requires explicit justification and approval.
+**Prerequisite:** Dependency authorization for `mammoth`, `xlsx`, `mailparser` per AGENTS.md §10/§16.1 — all installed and authorized; `cheerio` not required (regex fallback used). OCR excluded without authorization.
 
 #### Sub-phases:
 
-- **26.1 Documentation Correction — Baseline Limits**
-  - Update `docs/14_release_readiness.md` §4.1 and `docs/11_phase_status_and_roadmap.md` "Known Baseline Limits" to state: HTML/JSON/CSV supported; PDF supported but best-effort; DOCX/EML/XLSX/OCR/tables unsupported.
-  - Correct `SUPPORTED_TEXT_EXTENSIONS` naming (includes `.pdf`, a binary format) — rename or add a binary-companion set when adding DOCX/XLSX/EML.
-  - **Status:** Complete.
+- **26.1 Documentation Correction — Baseline Limits** — Complete
+  - Updated `docs/14_release_readiness.md` §4.1 and `docs/11_phase_status_and_roadmap.md` "Known Baseline Limits" to state: HTML/JSON/CSV supported; PDF supported but best-effort; DOCX/EML/XLSX/HTML-tables supported; OCR unsupported.
+  - Split `SUPPORTED_TEXT_EXTENSIONS` into `SUPPORTED_TEXT_EXTENSIONS` (text, UTF-8) and `SUPPORTED_BINARY_EXTENSIONS` (binary, Buffer) to correct the misleading name that included `.pdf`.
+  - `src/ingest.ts` updated; typecheck/test/build pass.
 
-- **26.2 Binary File Read Path (`ingestBuffer`)**
-  - Add `ingestBuffer(sourcePath: string, buffer: Buffer, options?)` to `src/ingest.ts` for binary formats (DOCX/XLSX/EML are zip-based; utf8 `readFile` corrupts them).
-  - `parseSourceFile` dispatches to `ingestBuffer` for binary extensions; text formats keep `readFile(..., 'utf8')`.
-  - Add tests for Buffer-based ingestion with binary fixtures.
-  - **Dependency:** None (uses `node:fs/promises`).
+- **26.2 Binary File Read Path (`ingestBuffer`)** — Complete
+  - Added `ingestBuffer(sourcePath: string, buffer: Buffer, options?)` to `src/ingest.ts` for binary formats; `parseSourceFile` dispatches binary extensions to `ingestBuffer`, text formats keep `readFile(..., 'utf8')`.
+  - Tests added for Buffer-based ingestion with PDF fixtures (ok/empty/unsupported).
+  - Dependency: None (uses `node:fs/promises`).
 
-- **26.3 DOCX Parser**
-  - Add `parseDocx(buffer: Buffer): string` to `src/ingest.ts` extracting text from wordprocessingML XML inside the DOCX zip.
-  - Register `.docx` in the supported extensions set; add switch case in `parseSourceFile`.
-  - Add tests in `tests/ingest.test.ts` with a DOCX fixture; assert parse status, non-empty content, contentHash present.
-  - **Dependency:** `mammoth` (pure JS, MIT) — requires authorization before install.
+- **26.3 DOCX Parser** — Complete
+  - Added `parseDocx(buffer: Buffer)` extracting wordprocessingML text via `mammoth`; registered `.docx`; switch case in `ingestBuffer`.
+  - Tests added with DOCX fixture (ok/empty/disk dispatch).
+  - Dependency: `mammoth` (installed, MIT).
 
-- **26.4 EML Parser**
-  - Add `parseEml(buffer: Buffer): string` to `src/ingest.ts` parsing RFC 822/MIME email (headers + body, attachments listed not parsed).
-  - Register `.eml` in the supported extensions set; add switch case.
-  - Add tests with an EML fixture.
-  - **Dependency:** `mailparser` (pure JS, MIT) — requires authorization before install.
+- **26.4 EML Parser** — Complete
+  - Added `parseEml(buffer: Buffer)` parsing RFC 822/MIME via `mailparser` (subject + text body; attachments not parsed); registered `.eml`; switch case.
+  - Tests added with EML fixture (ok/empty/disk dispatch).
+  - Dependency: `mailparser` (installed, MIT).
 
-- **26.5 XLSX Parser**
-  - Add `parseXlsx(buffer: Buffer): string` to `src/ingest.ts` extracting cell values from spreadsheetML.
-  - Register `.xlsx` in the supported extensions set; add switch case.
-  - Add tests with an XLSX fixture.
-  - **Dependency:** `xlsx` / `sheetjs` (community edition) — license review required before install.
+- **26.5 XLSX Parser** — Complete
+  - Added `parseXlsx(buffer: Buffer)` extracting cell values via `XLSX.read` + `sheet_to_csv`; registered `.xlsx`; switch case.
+  - Tests added with XLSX fixture (ok/empty/disk dispatch).
+  - Dependency: `xlsx` (SheetJS, installed; license reviewed).
 
-- **26.6 Table Parsing (HTML tables only)**
-  - Add `parseTableFromHtml(html: string): string` converting HTML `<table>` elements to markdown-style grid text.
-  - Does not create a `Table` type; plain-text extraction is the baseline (see Lens 2 finding #6).
-  - Reuses existing HTML parse path; no new extension.
-  - Add tests with an HTML table fixture.
-  - **Dependency:** `cheerio` (pure JS, MIT) — optional; can use regex fallback if not installed.
+- **26.6 Table Parsing (HTML tables only)** — Complete
+  - Added `parseTableFromHtml(html)` converting HTML `<table>` to markdown-style grid text via regex fallback (no `cheerio`); wired into `parseHtml` so HTML ingestion preserves tables.
+  - No `Table` type created; plain-text extraction baseline.
+  - Tests added with HTML table fixture (single/multiple/no table + disk dispatch).
+  - Dependency: none (regex fallback).
 
-**Exit criteria:** Each format parses to plain text with traceable metadata (source, contentHash); malformed/empty documents return `status: 'error'` or `'empty'` (never silently dropped); typecheck/test/build pass after each sub-phase; no paid APIs used; OCR excluded.
+**Exit criteria met:** Each format parses to plain text with traceable metadata (source, contentHash); malformed/empty documents return `status: 'error'` or `'empty'` (never silently dropped); typecheck/test/build/evaluate pass after each sub-phase; no paid APIs used; OCR excluded.
+
 
 ---
 
