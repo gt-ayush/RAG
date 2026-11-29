@@ -189,12 +189,12 @@ describe('ingestBuffer', () => {
     expect(result.issues[0]?.message).toMatch(/empty/i);
   });
 
-  it('reports an unsupported binary format explicitly', async () => {
+  it('reports an unsupported format explicitly', async () => {
     const result = await ingestBuffer('/tmp/rag/archive.zip', Buffer.from('PK\x03\x04', 'binary'));
 
     expect(result.status).toBe('unsupported');
     expect(result.document).toBeUndefined();
-    expect(result.issues[0]?.message).toMatch(/unsupported binary file format/i);
+    expect(result.issues[0]?.message).toMatch(/unsupported file format/i);
   });
 
   it('dispatches .pdf files from disk through ingestBuffer', async () => {
@@ -206,6 +206,61 @@ describe('ingestBuffer', () => {
 
     expect(result.status).toBe('ok');
     expect(result.document?.content).toContain('Hello PDF World');
+  });
+
+  it('parses an HTML buffer through ingestBuffer', async () => {
+    const htmlBuffer = Buffer.from(
+      '<html><body><h1>Hello HTML</h1><p>Paragraph text</p></body></html>',
+      'utf8'
+    );
+    const result = await ingestBuffer('/tmp/rag/page.html', htmlBuffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Hello HTML');
+    expect(result.document?.content).toContain('Paragraph text');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+  });
+
+  it('parses a JSON buffer through ingestBuffer', async () => {
+    const jsonBuffer = Buffer.from(
+      JSON.stringify({ name: 'Jane', role: 'Engineer', skills: ['Rust', 'TypeScript'] }),
+      'utf8'
+    );
+    const result = await ingestBuffer('/tmp/rag/data.json', jsonBuffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('Jane');
+    expect(result.document?.content).toContain('Engineer');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+  });
+
+  it('parses a CSV buffer through ingestBuffer', async () => {
+    const csvBuffer = Buffer.from(
+      'name,role,skill\nJohn Doe,Engineer,Rust\nJane Smith,Designer,TypeScript',
+      'utf8'
+    );
+    const result = await ingestBuffer('/tmp/rag/data.csv', csvBuffer);
+
+    expect(result.status).toBe('ok');
+    expect(result.document?.content).toContain('John Doe');
+    expect(result.document?.content).toContain('Engineer');
+    expect(result.document?.metadata.contentHash).toBeDefined();
+  });
+
+  it('reports an empty HTML buffer as empty', async () => {
+    const result = await ingestBuffer('/tmp/rag/empty.html', Buffer.from('   ', 'utf8'));
+
+    expect(result.status).toBe('empty');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/empty/i);
+  });
+
+  it('reports invalid JSON buffer as error', async () => {
+    const result = await ingestBuffer('/tmp/rag/bad.json', Buffer.from('{invalid json', 'utf8'));
+
+    expect(result.status).toBe('error');
+    expect(result.document).toBeUndefined();
+    expect(result.issues[0]?.message).toMatch(/invalid JSON/i);
   });
 });
 
