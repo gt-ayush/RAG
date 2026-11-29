@@ -227,7 +227,11 @@ All commands were run locally with no external providers, paid APIs, or cloud in
 The repository provides a working **local baseline library** suitable for continued development and synthetic smoke verification. It does **not** implement:
 
 ### 4.1 Ingestion Limits
-- Text-only ingestion (`.txt/.md/.markdown/.text`); no PDF/HTML/DOCX/EML/XLSX/OCR/table parsing
+
+- Supported formats: `.txt`, `.md`, `.markdown`, `.text` (plain text), `.html`, `.htm` (HTML), `.json` (JSON), `.csv` (CSV), `.pdf` (PDF, best-effort text extraction from uncompressed streams only)
+- Unsupported formats: DOCX, EML, XLSX, OCR (image-to-text), table parsing with layout preservation
+- PDF parsing is best-effort: handles uncompressed content streams only; compressed streams or complex encodings may not extract text correctly
+- No binary file read path beyond PDF; DOCX/XLSX/EML are zip-based binary formats requiring Buffer-based parsing
 
 ### 4.2 Embedding/Store Limits
 - No real embedding, LLM, or vector-database adapters wired by default; `MemoryVectorStore` only; no durable persistence
