@@ -60,6 +60,21 @@
       input:user-invalid ~ .error-msg {
         display: block;
       }
+      input[type="file"] {
+        font: inherit;
+        font-size: max(1rem, 1em);
+        padding: 0.5rem;
+        min-height: 48px;
+        width: 100%;
+        max-width: 100%;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--bg);
+      }
+      input[type="file"]:focus-visible {
+        outline: 3px solid var(--focus);
+        outline-offset: 2px;
+      }
       button[type="submit"] {
         font: inherit;
         font-size: max(1rem, 1em);
@@ -153,7 +168,7 @@
         display: none;
       }
       @media (pointer: coarse) {
-        input[type="search"], input[type="number"], textarea, button[type="submit"], button[type="button"] {
+        input[type="search"], input[type="number"], input[type="file"], textarea, button[type="submit"], button[type="button"] {
           min-height: 52px;
         }
       }
@@ -197,6 +212,33 @@
         <button type="submit">Ask</button>
       </form>
 
+      <h2 id="upload-heading">Upload Document</h2>
+      <p id="upload-hint">Upload a document to index it for querying. Supported formats: .txt, .md, .markdown, .text, .html, .htm, .json, .csv, .pdf.</p>
+
+      <form id="upload-form" enctype="multipart/form-data" aria-labelledby="upload-heading">
+        <div class="field">
+          <label for="file">Document</label>
+          <input
+            type="file"
+            id="file"
+            name="file"
+            required
+            data-error="file-error"
+            aria-describedby="file-help"
+          />
+          <span id="file-help" class="hint">Choose a document file to index.</span>
+          <span id="file-error" class="error-msg">Please select a file.</span>
+        </div>
+
+        <button type="submit">Upload</button>
+      </form>
+
+      <div id="upload-error-banner" class="error-banner" hidden></div>
+      <div id="upload-result" hidden>
+        <p class="status ok" id="upload-status"></p>
+        <div id="upload-details"></div>
+      </div>
+
       <div id="error-banner" class="error-banner" hidden></div>
 
       <main id="main" aria-label="Query results">
@@ -224,6 +266,15 @@
         const answerStatus = document.getElementById('answer-status');
         const answerEl = document.getElementById('answer');
         const citationsEl = document.getElementById('citations');
+
+        /* --- Upload form elements --- */
+        const uploadForm = document.getElementById('upload-form');
+        const fileInput = document.getElementById('file');
+        const fileError = document.getElementById('file-error');
+        const uploadErrorBanner = document.getElementById('upload-error-banner');
+        const uploadResult = document.getElementById('upload-result');
+        const uploadStatus = document.getElementById('upload-status');
+        const uploadDetails = document.getElementById('upload-details');
 
         /* --- accessible-error-announcement: sync aria-invalid with :user-invalid --- */
         const linkError = (el, shown) => {
@@ -369,6 +420,86 @@
         }
 
         form.addEventListener('submit', handleSubmit);
+
+        /* --- Upload form handlers (modern-web-guidance: forms) --- */
+        function clearUploadErrors() {
+          fileError.textContent = '';
+          fileError.style.display = 'none';
+          uploadErrorBanner.hidden = true;
+          uploadErrorBanner.textContent = '';
+          uploadResult.hidden = true;
+          fileInput.setAttribute('aria-invalid', 'false');
+          linkError(fileInput, false);
+        }
+
+        function showUploadFieldError(message) {
+          fileError.textContent = message;
+          fileError.style.display = 'block';
+          fileInput.setAttribute('aria-invalid', 'true');
+          linkError(fileInput, true);
+          announcer.textContent = message;
+          fileInput.focus();
+        }
+
+        function showUploadServerError(message) {
+          uploadErrorBanner.textContent = message;
+          uploadErrorBanner.hidden = false;
+          announcer.textContent = message;
+        }
+
+        async function handleUploadSubmit(event) {
+          event.preventDefault();
+          clearUploadErrors();
+
+          const file = fileInput.files?.[0];
+          if (!file) {
+            showUploadFieldError('Please select a file.');
+            return;
+          }
+
+          const submitBtn = uploadForm.querySelector('button[type="submit"]');
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Uploading…';
+          uploadResult.hidden = true;
+
+          const formData = new FormData();
+          formData.append('file', file);
+
+          try {
+            const response = await fetch('/documents', {
+              method: 'POST',
+              body: formData,
+            });
+
+            if (!response.ok) {
+              const err = await response.json().catch(() => ({ error: { code: 'unknown', message: String(response.status) } }));
+              showUploadServerError(err.error?.message || 'Upload failed (' + response.status + ').');
+              return;
+            }
+
+            const data = await response.json();
+            if (data.ok) {
+              uploadResult.hidden = false;
+              uploadStatus.textContent = 'Document uploaded and indexed.';
+              uploadStatus.className = 'status ok';
+              uploadDetails.innerHTML =
+                '<strong>Document ID:</strong> ' + escapeHtml(String(data.documentId)) + '<br>' +
+                '<strong>Source:</strong> ' + escapeHtml(String(data.document?.source ?? '')) + '<br>' +
+                '<strong>Chunks:</strong> ' + (data.document?.chunkCount ?? 0) + '<br>' +
+                '<strong>Upserted:</strong> ' + (data.chunksUpserted ?? 0);
+              announcer.textContent = 'Document uploaded and indexed: ' + escapeHtml(String(data.document?.source ?? '')) + ', ' + (data.document?.chunkCount ?? 0) + ' chunks.';
+            } else {
+              showUploadServerError('Upload failed: unknown response.');
+            }
+          } catch (err) {
+            showUploadServerError('Network error. Is the server running?');
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Upload';
+          }
+        }
+
+        uploadForm.addEventListener('submit', handleUploadSubmit);
       })();
     </script>
   </body>
