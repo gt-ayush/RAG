@@ -5,6 +5,7 @@ import {
   formatEvidence,
   generateGroundedAnswer,
   insufficientContextAnswer,
+  verifyCitations,
 } from '../src/generate.js';
 import type { RetrievalResult } from '../src/types.js';
 
@@ -138,8 +139,8 @@ describe('generateGroundedAnswer', () => {
     expect(res.value.insufficientContext).toBe(false);
     // Only real chunk IDs are kept
     expect(res.value.citations.map((c) => c.chunkId)).toEqual(['d::chunk::0']);
-    // Fake chunk IDs are reported as ignored
-    expect(res.value.ignoredCitationIds).toEqual(['fake::chunk::99', 'another::fake::id']);
+    // Fake chunk IDs are reported as ignored: from citedChunkIds and from [chunk-id] in text
+    expect(res.value.ignoredCitationIds.sort()).toEqual(['1', '99', 'another::fake::id', 'fake::chunk::99']);
   });
 
   it('keeps all citations when model cites real chunk IDs only', async () => {
@@ -205,5 +206,61 @@ describe('generateGroundedAnswer', () => {
     if (!res.ok) return;
     expect(res.value.ignoredCitationIds).toEqual(['fake::1', 'fake::2', 'fake::3']);
     expect(res.value.citations).toEqual([]);
+  });
+});
+
+describe('verifyCitations', () => {
+  const ctx = [result];
+
+  it('verifies real chunk IDs and flags fake ones in text', () => {
+    const { verified, fake } = verifyCitations('See [d::chunk::0]. Ignore [fake::id].', ctx);
+    expect(verified).toEqual(['d::chunk::0']);
+    expect(fake).toEqual(['fake::id']);
+  });
+
+  it('returns empty verified/fake when text has no citations', () => {
+    const { verified, fake } = verifyCitations('Plain text with no brackets.', ctx);
+    expect(verified).toEqual([]);
+    expect(fake).toEqual([]);
+  });
+
+  it('deduplicates repeated citations and preserves first-seen order', () => {
+    const { verified, fake } = verifyCitations(
+      '[d::chunk::0] and [d::chunk::0] again, plus [fake::a] and [fake::a].',
+      ctx,
+    );
+    expect(verified).toEqual(['d::chunk::0']);
+    expect(fake).toEqual(['fake::a']);
+  });
+
+  it('flags every referenced chunk ID missing from context', () => {
+    const { verified, fake } = verifyCitations('[a] [b] [d::chunk::0]', ctx);
+    expect(verified).toEqual(['d::chunk::0']);
+    expect(fake).toEqual(['a', 'b']);
+  });
+
+  it('treats empty context as all citations fake', () => {
+    const { verified, fake } = verifyCitations('[d::chunk::0]', []);
+    expect(verified).toEqual([]);
+    expect(fake).toEqual(['d::chunk::0']);
+  });
+});
+
+describe('generateGroundedAnswer citation verification from text', () => {
+  it('flags chunk IDs cited in text that are not in retrieved context', async () => {
+    const model = {
+      model: 'm',
+      generate: vi.fn(async () => ({
+        text: 'Remote work is allowed [d::chunk::0]. Secret plan [injected::chunk::99].',
+        citedChunkIds: ['d::chunk::0'],
+      })),
+    };
+
+    const res = await generateGroundedAnswer({ query: 'Policy?', context: [result] }, { model });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.citations.map((c) => c.chunkId)).toEqual(['d::chunk::0']);
+    // The text-embedded fake citation is flagged even though citedChunkIds is clean
+    expect(res.value.ignoredCitationIds).toContain('injected::chunk::99');
   });
 });
