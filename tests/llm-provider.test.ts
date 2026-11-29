@@ -156,6 +156,133 @@ describe('HttpLLMProvider', () => {
     expect(headers['Authorization']).toBeUndefined();
   });
 
+  function streamingSseResponse(sseLines: string[]): Response {
+    const encoder = new TextEncoder();
+    let queue = [...sseLines];
+
+    const reader = {
+      read: vi.fn().mockImplementation(async () => {
+        const line = queue.shift();
+        if (line === undefined) {
+          return { done: true, value: undefined };
+        }
+        return { done: false, value: encoder.encode(line + '\n') };
+      }),
+      releaseLock: vi.fn(),
+    } as unknown as ReadableStreamDefaultReader<Uint8Array>;
+
+    return {
+      ok: true,
+      status: 200,
+      body: { getReader: () => reader },
+    } as unknown as Response;
+  }
+
+  describe('streamGenerate', () => {
+    it('yields text deltas from SSE stream and skips [DONE]', async () => {
+      const sseChunks = [
+        'data: {"choices":[{"delta":{"content":"Hello"}}]}',
+        'data: {"choices":[{"delta":{"content":" World"}}]}',
+        'data: [DONE]',
+      ];
+      fetchMock.mockReturnValueOnce(streamingSseResponse(sseChunks));
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const deltas: string[] = [];
+      for await (const delta of provider.streamGenerate(basePrompt)) {
+        deltas.push(delta);
+      }
+
+      expect(deltas).toEqual(['Hello', ' World']);
+    });
+
+    it('sends stream: true and Accept: text/event-stream headers', async () => {
+      fetchMock.mockReturnValueOnce(streamingSseResponse(['data: [DONE]']));
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const deltas: string[] = [];
+      for await (const delta of provider.streamGenerate(basePrompt)) {
+        deltas.push(delta);
+      }
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('https://api.example.com/v1/chat/completions');
+      const body = JSON.parse(init?.body as string);
+      expect(body.stream).toBe(true);
+      expect((init?.headers as Record<string, string>)['Accept']).toBe('text/event-stream');
+      expect(deltas).toEqual([]);
+    });
+
+    it('skips malformed SSE data lines', async () => {
+      const sseChunks = [
+        'data: not-json',
+        'data: {"choices":[{"delta":{"content":"Valid"}}]}',
+        'data: [DONE]',
+      ];
+      fetchMock.mockReturnValueOnce(streamingSseResponse(sseChunks));
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const deltas: string[] = [];
+      for await (const delta of provider.streamGenerate(basePrompt)) {
+        deltas.push(delta);
+      }
+
+      expect(deltas).toEqual(['Valid']);
+    });
+
+    it('skips data lines without delta content', async () => {
+      const sseChunks = [
+        'data: {"choices":[{"delta":{"role":"assistant"}}]}',
+        'data: {"choices":[{"delta":{"content":"Hi"}}]}',
+        'data: [DONE]',
+      ];
+      fetchMock.mockReturnValueOnce(streamingSseResponse(sseChunks));
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const deltas: string[] = [];
+      for await (const delta of provider.streamGenerate(basePrompt)) {
+        deltas.push(delta);
+      }
+
+      expect(deltas).toEqual(['Hi']);
+    });
+
+    it('throws on non-ok response', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        text: vi.fn().mockResolvedValue('Internal error'),
+      } as Response);
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const stream = provider.streamGenerate(basePrompt);
+      await expect(stream.next()).rejects.toThrow('provider returned 500');
+    });
+
+    it('throws on connection error (fail-closed)', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      const provider = new HttpLLMProvider(baseConfig);
+
+      const stream = provider.streamGenerate(basePrompt);
+      await expect(stream.next()).rejects.toThrow('Failed to fetch');
+    });
+
+    it('propagates abort/timeout errors', async () => {
+      const abortError = new Error('The operation timed out.');
+      (abortError as { name?: string }).name = 'AbortError';
+      fetchMock.mockRejectedValueOnce(abortError);
+      const provider = new HttpLLMProvider({ ...baseConfig, timeoutMs: 1 });
+
+      const stream = provider.streamGenerate(basePrompt);
+      await expect(stream.next()).rejects.toThrow('timed out');
+    });
+
+    it('implements the LanguageModel streaming contract', () => {
+      const provider = new HttpLLMProvider(baseConfig);
+      expect(typeof (provider as LanguageModel).streamGenerate).toBe('function');
+    });
+  });
+
   it('implements the LanguageModel contract', () => {
     const provider = new HttpLLMProvider(baseConfig);
     expect(typeof (provider as LanguageModel).generate).toBe('function');
