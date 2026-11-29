@@ -21,12 +21,14 @@
   },
   "homepage": "https://github.com/gt-ayush/RAG#readme",
   "devDependencies": {
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^26.6.6",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   },
   "dependencies": {
     "@qdrant/js-client-rest": "^1.20.0",
+    "mailparser": "^3.15.0",
     "mammoth": "^1.13.0"
   }
 }
