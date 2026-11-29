@@ -1191,4 +1191,211 @@ describe('HTTP server boundary', () => {
     expect(res.body.cost.queryCount).toBe(0);
     expect(res.body.tenantCostBreakdown).toHaveLength(0);
   });
+
+  // ===== Phase 21.2: SSE streaming endpoint =====
+
+  function requestSse(
+    port: number,
+    method: string,
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<{ status: number; headers: Record<string, string>; events: Array<{ event: string; data: unknown }> }> {
+    return new Promise((resolve, reject) => {
+      const headers: Record<string, string> = body ? { 'Content-Type': 'application/json' } : {};
+      for (const [key, value] of Object.entries(extraHeaders ?? {})) {
+        headers[key] = value;
+      }
+      const req = http.request(
+        { hostname: '127.0.0.1', port, method, path, headers },
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => {
+            data += chunk;
+          });
+          res.on('end', () => {
+            const events: Array<{ event: string; data: unknown }> = [];
+            let currentEvent = '';
+            for (const line of data.split('\n')) {
+              if (line.startsWith('event: ')) {
+                currentEvent = line.slice(7);
+              } else if (line.startsWith('data: ')) {
+                let parsed: unknown;
+                try {
+                  parsed = JSON.parse(line.slice(6));
+                } catch {
+                  parsed = line.slice(6);
+                }
+                events.push({ event: currentEvent, data: parsed });
+                currentEvent = '';
+              }
+            }
+            resolve({
+              status: res.statusCode ?? 0,
+              headers: res.headers as Record<string, string>,
+              events,
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      if (body) {
+        req.write(JSON.stringify(body));
+      }
+      req.end();
+    });
+  }
+
+  function expectSseEvent(events: Array<{ event: string; data: unknown }>, eventType: string): { data: unknown } {
+    const match = events.find((e) => e.event === eventType);
+    expect(match).toBeDefined();
+    return match!;
+  }
+
+  it('POST /query/stream returns SSE sources, token, and done events', async () => {
+    const chunk = makeChunk('c1', 'd1', 'remote work policy for employees');
+    const result = makeResult(chunk, 0.9, 1);
+    const { port, server, deps } = await startTestServer({
+      vectorStore: {
+        kind: 'test',
+        dimensions: 2,
+        query: vi.fn(async () => ({ ok: true, value: [result] })),
+      } as VectorStore,
+      languageModel: {
+        model: 'test-lm',
+        generate: vi.fn(async () => ({ text: 'generated answer', insufficientContext: false })),
+        streamGenerate: vi.fn(async function* () {
+          yield 'The ';
+          yield 'policy ';
+          yield 'allows remote work.';
+        }),
+      } as unknown as LanguageModel,
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      authorizationPolicy: makeAuthorizationPolicy({ tenantId: 'tenant-a' }),
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { query: 'remote work policy', topK: 5 });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('text/event-stream');
+
+    const sourcesEvent = expectSseEvent(res.events, 'sources');
+    expect((sourcesEvent.data as { sources: readonly { chunkId: string; sourceId: string }[] }).sources).toEqual([
+      { chunkId: 'c1', sourceId: 'd1', source: 'd1.txt' },
+    ]);
+
+    const tokenEvents = res.events.filter((e) => e.event === 'token');
+    expect(tokenEvents.map((e) => (e.data as { text: string }).text)).toEqual(['The ', 'policy ', 'allows remote work.']);
+
+    const doneEvent = expectSseEvent(res.events, 'done');
+    expect(doneEvent.data).toEqual({});
+  });
+
+  it('POST /query/stream returns error event when streaming not available', async () => {
+    const { port, server } = await startTestServer({
+      vectorStore: {
+        kind: 'test',
+        dimensions: 2,
+        query: vi.fn(async () => ({ ok: true, value: [] })),
+      } as VectorStore,
+      languageModel: {
+        model: 'test-lm',
+        generate: vi.fn(async () => ({ text: 'answer', insufficientContext: false })),
+        // No streamGenerate → streaming not available
+      } as unknown as LanguageModel,
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+      authorizationPolicy: makeAuthorizationPolicy({ tenantId: 'tenant-a' }),
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { query: 'remote work policy', topK: 5 });
+
+    expect(res.status).toBe(200);
+    const errorEvent = expectSseEvent(res.events, 'error');
+    expect((errorEvent.data as { code: string }).code).toBe('streaming_not_available');
+    const doneEvent = expectSseEvent(res.events, 'done');
+    expect(doneEvent.data).toEqual({});
+  });
+
+  it('POST /query/stream returns 401 when no trusted principal with policy', async () => {
+    const { port, server } = await startTestServer({
+      authorizationPolicy: makeAuthorizationPolicy({ tenantId: 'tenant-a' }),
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { query: 'q', topK: 5 });
+    expect(res.status).toBe(401);
+    expect(res.body).toMatchObject({ error: { code: 'unauthorized' } });
+  });
+
+  it('POST /query/stream returns 403 when principal lacks required RBAC role', async () => {
+    const { port, server } = await startTestServer({
+      requiredRoles: ['admin'],
+      authorizationPrincipal: { tenantId: 'tenant-a', roles: ['viewer'] },
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { query: 'q', topK: 5 });
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ error: { code: 'forbidden' } });
+  });
+
+  it('POST /query/stream returns 429 when tenant rate limit exceeded', async () => {
+    const rateLimiter = new RateLimiter({ maxRequests: 1, windowMs: 60000 });
+    const { port, server } = await startTestServer({
+      rateLimiter,
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+    });
+    servers.push(server);
+
+    // First request allowed.
+    const res1 = await requestSse(port, 'POST', '/query/stream', { query: 'q1', topK: 5 });
+    expect(res1.status).not.toBe(429);
+
+    // Second request rate-limited.
+    const res2 = await requestSse(port, 'POST', '/query/stream', { query: 'q2', topK: 5 });
+    expect(res2.status).toBe(429);
+    expect(res2.body).toMatchObject({ error: { code: 'rate_limited' } });
+  });
+
+  it('POST /query/stream rejects validation errors with 400', async () => {
+    const { port, server } = await startTestServer({
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { topK: -1 });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ error: { code: 'validation_error' } });
+  });
+
+  it('POST /query/stream preserves citation IDs in sources event', async () => {
+    const chunk = makeChunk('c1', 'd1', 'policy text');
+    const result = makeResult(chunk, 0.9, 1);
+    const { port, server } = await startTestServer({
+      vectorStore: {
+        kind: 'test',
+        dimensions: 2,
+        query: vi.fn(async () => ({ ok: true, value: [result] })),
+      } as VectorStore,
+      languageModel: {
+        model: 'test-lm',
+        streamGenerate: vi.fn(async function* () {
+          yield 'streamed answer';
+        }),
+      } as unknown as LanguageModel,
+      authorizationPrincipal: { tenantId: 'tenant-a' },
+    });
+    servers.push(server);
+
+    const res = await requestSse(port, 'POST', '/query/stream', { query: 'policy', topK: 5 });
+    expect(res.status).toBe(200);
+
+    const sourcesEvent = expectSseEvent(res.events, 'sources');
+    const sources = (sourcesEvent.data as { sources: readonly { chunkId: string; sourceId: string; source: string }[] }).sources;
+    expect(sources[0].chunkId).toBe('c1');
+    expect(sources[0].sourceId).toBe('d1');
+    expect(sources[0].source).toBe('d1.txt');
+  });
 });
