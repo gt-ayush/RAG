@@ -83,20 +83,43 @@
         color: var(--muted);
       }
 
-      /* --- Results --- */
+      /* --- Results / citations (modern-web-guidance: accessibility) --- */
+      main { margin-top: 1.5rem; }
       .results { margin-top: 1.5rem; }
       .results h2 { font-size: 1.1rem; margin-block-end: 0.5rem; }
 
-      .citation {
+      /* Ordered list of citations: ordered list because results are ranked. */
+      ol.citations {
+        list-style: decimal;
+        padding-inline-start: 1.5rem;
+        margin-block-start: 0;
+        margin-block-end: 0;
+      }
+      ol.citations li {
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 4px;
         padding: 0.75rem;
         margin-block-end: 0.5rem;
         font-size: 0.9rem;
+        position: relative;
       }
-      .citation .source { font-weight: 600; margin-block-end: 0.25rem; }
-      .citation .chunk { color: var(--muted); }
+      ol.citations li .source { font-weight: 600; margin-block-end: 0.25rem; }
+      ol.citations li .chunk { color: var(--muted); }
+      ol.citations li a.cite-link {
+        position: absolute;
+        top: 0.25rem;
+        right: 0.5rem;
+        font-size: 0.75rem;
+        color: var(--focus);
+        text-decoration: none;
+      }
+      ol.citations li a.cite-link:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+        background: var(--bg);
+        border-radius: 2px;
+      }
 
       .insufficient { color: var(--muted); font-style: italic; }
 
@@ -141,7 +164,10 @@
     <div id="announcer" aria-live="polite"></div>
 
     <div class="container">
-      <h1>RAG Query</h1>
+      <!-- Skip link to main content (accessibility: skip links). -->
+      <a href="#main" class="skip-link visually-hidden">Skip to results</a>
+
+      <h1 id="page-title">RAG Query</h1>
       <p id="form-hint">Enter a question to search your documents. Answers are grounded in retrieved evidence, shown with citations.</p>
 
       <form id="query-form" novalidate aria-labelledby="form-hint">
@@ -173,12 +199,17 @@
 
       <div id="error-banner" class="error-banner" hidden></div>
 
-      <div class="results" id="results" hidden>
-        <h2>Answer</h2>
-        <p class="status" id="answer-status" hidden></p>
-        <div id="answer" aria-live="polite"></div>
-        <div id="citations"></div>
-      </div>
+      <main id="main" aria-label="Query results">
+        <div class="results" id="results" hidden>
+          <h2>Answer</h2>
+          <p class="status" id="answer-status" hidden></p>
+          <div id="answer" aria-live="polite"></div>
+          <div id="citations-container">
+            <h2>Sources</h2>
+            <ol id="citations" class="citations" aria-label="Retrieved source chunks"></ol>
+          </div>
+        </div>
+      </main>
     </div>
 
     <script>
@@ -265,6 +296,10 @@
           return '';
         }
 
+        function citeId(citation) {
+          return 'cite-' + escapeHtml(String(citation.chunkId)).replace(/\s+/g, '-');
+        }
+
         async function handleSubmit(event) {
           event.preventDefault();
           clearErrors();
@@ -321,16 +356,14 @@
 
           citationsEl.innerHTML = '';
           if (answer.citations && answer.citations.length > 0) {
-            const h2 = document.createElement('h2');
-            h2.textContent = 'Sources';
-            citationsEl.appendChild(h2);
             for (const citation of answer.citations) {
-              const card = document.createElement('div');
-              card.className = 'citation';
-              card.innerHTML =
+              const li = document.createElement('li');
+              const id = citeId(citation);
+              li.innerHTML =
+                '<a href="#' + id + '" class="cite-link" id="' + id + '">Cite</a>' +
                 '<div class="source">' + escapeHtml(citation.source) + formatMeta(citation) + '</div>' +
                 '<div class="chunk">chunk ' + escapeHtml(citation.chunkId) + '</div>';
-              citationsEl.appendChild(card);
+              citationsEl.appendChild(li);
             }
           }
         }
