@@ -243,10 +243,11 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
 
 #### Sub-phases:
 
-- **27.1 UI project setup & foundation**
-  - Decide whether a UI framework is warranted; if adopted, set up build tooling, TypeScript config, and project structure separate from `src/`.
-  - Define shared UI types for query requests, responses, citations, and document uploads.
-  - Keep UI code separate from backend pipeline modules; do not import provider SDK details into the UI.
+- **27.1 UI project setup & foundation** — Complete
+  - Decision: No UI framework warranted. Per AGENTS.md §3 ("Do not add a UI framework unless the project needs one"), no explicit justification exists; the project is a backend RAG library. A vanilla HTML/JS interface is used instead, calling existing HTTP endpoints only.
+  - Shared UI types defined in `ui/types.ts` (query requests/responses, citations, document uploads, errors) — separate from backend `src/`.
+  - Minimal HTML interface in `ui/index.html` following modern-web-guidance `forms` patterns: semantic `<form>`, `<label>` with `for`/`id`, `required`, `aria-describedby`, `e.preventDefault()` on AJAX submit, `aria-live` announcements, validate on submit.
+  - UI code keeps provider SDK details out; calls `POST /query`, `POST /documents`, `GET /metrics` etc. only.
 
 - **27.2 Query interface**
   - Add a query input form that calls the existing `POST /query` endpoint.
