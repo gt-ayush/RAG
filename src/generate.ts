@@ -104,6 +104,43 @@ function selectCitations(
   return citationsFromResults(selected);
 }
 
+/**
+ * Extract chunk IDs referenced as [chunk-id] citations in generated text.
+ * Returns every bracketed token trimmed of whitespace.
+ */
+function extractCitedChunkIds(text: string): string[] {
+  const ids: string[] = [];
+  for (const match of text.matchAll(/\[([^\]]+)\]/g)) {
+    const id = match[1]?.trim();
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Deterministically verify every [chunk-id] citation in generated text against
+ * the retrieved chunk set. Returns the chunk IDs that are verified (present in
+ * context) and those that are fake (not present in context / hallucinated).
+ * Callers can use `fake` to reject or flag hallucinated citations.
+ */
+export function verifyCitations(
+  text: string,
+  context: readonly RetrievalResult[],
+): { verified: readonly string[]; fake: readonly string[] } {
+  const allowed = new Set(context.map((r) => r.chunk.id));
+  const referenced = extractCitedChunkIds(text);
+  const verified: string[] = [];
+  const fake: string[] = [];
+  const seen = new Set<string>();
+  for (const id of referenced) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (allowed.has(id)) verified.push(id);
+    else fake.push(id);
+  }
+  return { verified, fake };
+}
+
 function isModelGeneration(value: unknown): value is ModelGeneration {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
@@ -178,7 +215,10 @@ export async function generateGroundedAnswer(
   const citations = selectCitations(request.context, raw.citedChunkIds);
   const citedChunkIds = raw.citedChunkIds ?? [];
   const allowedChunkIds = new Set(request.context.map((r) => r.chunk.id));
-  const ignoredCitationIds = citedChunkIds.filter((cid) => !allowedChunkIds.has(cid));
+  const modelIgnored = citedChunkIds.filter((cid) => !allowedChunkIds.has(cid));
+  // Also verify citations embedded in the generated text ([chunk-id]).
+  const { fake: textIgnored } = verifyCitations(text, request.context);
+  const ignoredCitationIds = [...new Set([...modelIgnored, ...textIgnored])];
   return {
     ok: true,
     value: {
