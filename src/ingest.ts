@@ -321,10 +321,11 @@ export interface IngestBufferOptions {
 }
 
 /**
- * Parse a binary-format buffer into a Document without re-reading from disk.
- * Used for zip-based binary formats (PDF, DOCX, XLSX, EML) that would be
- * corrupted by a UTF-8 readFile. Dispatches to the format-specific parser by
- * extension and reports unsupported, empty, or unreadable inputs explicitly.
+ * Parse a buffer into a Document without re-reading from disk.
+ * Dispatches to the format-specific parser by extension and reports
+ * unsupported, empty, or unreadable inputs explicitly. Text-based formats
+ * (HTML, JSON, CSV) are decoded as UTF-8 before parsing; binary formats
+ * (PDF, DOCX, XLSX, EML) are parsed from the Buffer directly.
  */
 export async function ingestBuffer(
   sourcePath: string,
@@ -338,6 +339,16 @@ export async function ingestBuffer(
   let content: string;
   try {
     switch (ext) {
+      case '.html':
+      case '.htm':
+        content = parseHtml(buffer.toString('utf8'));
+        break;
+      case '.json':
+        content = parseJson(buffer.toString('utf8'));
+        break;
+      case '.csv':
+        content = parseCsv(buffer.toString('utf8'));
+        break;
       case '.pdf':
         content = await parsePdf(buffer);
         break;
@@ -357,7 +368,7 @@ export async function ingestBuffer(
           issues: [
             {
               path: resolved,
-              message: `unsupported binary file format "${ext || '(none)'}"`,
+              message: `unsupported file format "${ext || '(none)'}"`,
             },
           ],
         };
