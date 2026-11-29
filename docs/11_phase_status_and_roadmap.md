@@ -270,10 +270,13 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Follows modern-web-guidance `forms` (semantic `<form>`, `enctype="multipart/form-data"`, `<label>` `for`/`id`, `required`, `e.preventDefault()`, `new FormData(form)`, disable submit after valid submission, validate on submit).
   - Sanitizes document metadata before injecting into the DOM to prevent XSS.
 
-- **27.5 Tenant & context views**
-  - Tenant selection/context display for multi-tenant deployments.
-  - Show residency/region status where enforced.
-  - Display rate limit/quota status where applicable.
+- **27.5 Tenant & context views** — Complete
+  - Tenant ID input form calls `/residency/check?tenantId=X` and `/metrics` to display tenant context.
+  - Shows residency/region status (allowed, region, matched rule) where residency is enforced.
+  - Displays quota/rate limit status (total queries, total cost) from metrics.
+  - Reports residency check errors (validation/unavailable/forbidden) explicitly via error banner.
+  - Sanitizes tenant/residency data before DOM injection to prevent XSS.
+  - Follows modern-web-guidance `forms` and `accessibility` (semantic `<label>` `for`/`id`, `required`, `e.preventDefault()`, focus-visible rings).
 
 - **27.6 Responsive layout & accessibility**
   - Mobile-first responsive design (stack on small screens, side-by-side on desktop).
