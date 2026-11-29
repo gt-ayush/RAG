@@ -504,7 +504,99 @@ The following phases are planned future work. None are complete — they are tar
 
 ---
 
-## Dependencies and Ordering (forward phases 15–25)
+### Phase 26 — Rich Document Parsing (Remaining Formats)
+
+**Goal:** Extend `src/ingest.ts` to parse the ingestion formats that remain unsupported after Phase 22 (which covers HTML/JSON/CSV/PDF best-effort): DOCX, EML, XLSX, and table parsing with layout preservation. OCR is excluded pending explicit dependency authorization (paid API or heavy WASM binaries).
+
+**Prerequisite:** Dependency authorization for `pdf-parse`, `mammoth`, `xlsx`, `mailparser`, or `cheerio` per AGENTS.md §10/§16.1. None of these are installed; adding them requires explicit justification and approval.
+
+#### Sub-phases:
+
+- **26.1 Documentation Correction — Baseline Limits**
+  - Update `docs/14_release_readiness.md` §4.1 and `docs/11_phase_status_and_roadmap.md` "Known Baseline Limits" to state: HTML/JSON/CSV supported; PDF supported but best-effort; DOCX/EML/XLSX/OCR/tables unsupported.
+  - Correct `SUPPORTED_TEXT_EXTENSIONS` naming (includes `.pdf`, a binary format) — rename or add a binary-companion set when adding DOCX/XLSX/EML.
+  - **Status:** Complete.
+
+- **26.2 Binary File Read Path (`ingestBuffer`)**
+  - Add `ingestBuffer(sourcePath: string, buffer: Buffer, options?)` to `src/ingest.ts` for binary formats (DOCX/XLSX/EML are zip-based; utf8 `readFile` corrupts them).
+  - `parseSourceFile` dispatches to `ingestBuffer` for binary extensions; text formats keep `readFile(..., 'utf8')`.
+  - Add tests for Buffer-based ingestion with binary fixtures.
+  - **Dependency:** None (uses `node:fs/promises`).
+
+- **26.3 DOCX Parser**
+  - Add `parseDocx(buffer: Buffer): string` to `src/ingest.ts` extracting text from wordprocessingML XML inside the DOCX zip.
+  - Register `.docx` in the supported extensions set; add switch case in `parseSourceFile`.
+  - Add tests in `tests/ingest.test.ts` with a DOCX fixture; assert parse status, non-empty content, contentHash present.
+  - **Dependency:** `mammoth` (pure JS, MIT) — requires authorization before install.
+
+- **26.4 EML Parser**
+  - Add `parseEml(buffer: Buffer): string` to `src/ingest.ts` parsing RFC 822/MIME email (headers + body, attachments listed not parsed).
+  - Register `.eml` in the supported extensions set; add switch case.
+  - Add tests with an EML fixture.
+  - **Dependency:** `mailparser` (pure JS, MIT) — requires authorization before install.
+
+- **26.5 XLSX Parser**
+  - Add `parseXlsx(buffer: Buffer): string` to `src/ingest.ts` extracting cell values from spreadsheetML.
+  - Register `.xlsx` in the supported extensions set; add switch case.
+  - Add tests with an XLSX fixture.
+  - **Dependency:** `xlsx` / `sheetjs` (community edition) — license review required before install.
+
+- **26.6 Table Parsing (HTML tables only)**
+  - Add `parseTableFromHtml(html: string): string` converting HTML `<table>` elements to markdown-style grid text.
+  - Does not create a `Table` type; plain-text extraction is the baseline (see Lens 2 finding #6).
+  - Reuses existing HTML parse path; no new extension.
+  - Add tests with an HTML table fixture.
+  - **Dependency:** `cheerio` (pure JS, MIT) — optional; can use regex fallback if not installed.
+
+**Exit criteria:** Each format parses to plain text with traceable metadata (source, contentHash); malformed/empty documents return `status: 'error'` or `'empty'` (never silently dropped); typecheck/test/build pass after each sub-phase; no paid APIs used; OCR excluded.
+
+---
+
+### Phase 27 — RAG User Interface
+
+**Goal:** Add a user interface for the RAG system so users can submit queries, view grounded answers with citations, upload documents, and manage tenant context through a browser instead of direct API calls.
+
+**Prerequisite:** Per AGENTS.md §3 ("Do not add a UI framework unless the project needs one"), a UI framework is adopted only with explicit justification. The UI calls existing HTTP endpoints (`POST /query`, `POST /documents`, `GET /metrics`, etc.) and does not change the backend pipeline architecture.
+
+#### Sub-phases:
+
+- **27.1 UI project setup & foundation**
+  - Decide whether a UI framework is warranted; if adopted, set up build tooling, TypeScript config, and project structure separate from `src/`.
+  - Define shared UI types for query requests, responses, citations, and document uploads.
+  - Keep UI code separate from backend pipeline modules; do not import provider SDK details into the UI.
+
+- **27.2 Query interface**
+  - Add a query input form that calls the existing `POST /query` endpoint.
+  - Display grounded answers with citation references mapped to source documents.
+  - Handle insufficient-context responses and provider errors gracefully without overstating certainty.
+  - Preserve system/user/evidence separation in the UI layer.
+
+- **27.3 Results & citations display**
+  - Render retrieved source chunks with document metadata (source, page, section).
+  - Show citation IDs mapped to source documents with traceable links.
+  - Indicate insufficient-context states explicitly; avoid unsupported claims.
+
+- **27.4 Document upload interface**
+  - Add file upload form calling `POST /documents` (Phase 22 endpoint).
+  - Support text formats already handled by `src/ingest.ts`.
+  - Report parse status (ok/empty/unsupported/error) explicitly in the UI; do not silently drop documents.
+
+- **27.5 Tenant & context views**
+  - Tenant selection/context display for multi-tenant deployments.
+  - Show residency/region status where enforced.
+  - Display rate limit/quota status where applicable.
+
+- **27.6 Responsive layout & accessibility**
+  - Mobile-first responsive design (stack on small screens, side-by-side on desktop).
+  - Keyboard navigation and focus management.
+  - Basic ARIA labels and semantic HTML.
+  - Touch targets sized appropriately (44px minimum).
+
+**Exit criteria:** UI can submit queries and display grounded answers with citations; document upload works; layout is responsive and accessible; no new UI framework added without explicit justification; typecheck/build/tests pass.
+
+---
+
+## Dependencies and Ordering (forward phases 15–27)
 
 - **Phase 15** is the default next increment (smallest useful slice: one service at a time).
 - **Phase 16** benefits from real providers/stores for meaningful measurement; it may proceed with mocks only if labelled as synthetic.
@@ -517,6 +609,8 @@ The following phases are planned future work. None are complete — they are tar
 - **Phase 23** requires Phase 11 retrieval quality infrastructure and Phase 10 persistent store for document text access.
 - **Phase 24** requires Phase 15 runtime controls and Phase 18 durable state.
 - **Phase 25** requires Phases 15–24 complete; explicit user authorization before running live smoke tests against real providers.
+- **Phase 26** requires Phase 22 (rich ingestion intent) completed or superseded; explicit dependency authorization for `mammoth`, `xlsx`, `mailparser`, or `cheerio` per AGENTS.md §10/§16.1; OCR excluded without authorization.
+- **Phase 27** requires Phase 22 (document upload endpoint) or an equivalent API boundary; explicit justification for any UI framework per AGENTS.md §3; UI calls existing HTTP endpoints only — no new backend providers or stores.
 
 ## How to Update This Document
 
