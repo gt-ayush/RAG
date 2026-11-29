@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import mammoth from 'mammoth';
 import { simpleParser } from 'mailparser';
+import * as XLSX from 'xlsx';
 import type {
   Chunk,
   ChunkMetadata,
@@ -34,6 +35,7 @@ const SUPPORTED_BINARY_EXTENSIONS = new Set([
   '.pdf',                               // PDF (best-effort, uncompressed streams only)
   '.docx',                              // DOCX (WordprocessingML zip, text via mammoth)
   '.eml',                               // EML (RFC 822/MIME email, text via mailparser)
+  '.xlsx',                              // XLSX (spreadsheet, cell values via SheetJS)
 ]);
 
 function toDocumentId(sourcePath: string): string {
@@ -65,6 +67,8 @@ function parseHtml(content: string): string {
     // Remove script and style elements
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    // Convert tables to markdown-style grid text before stripping tags
+    .replace(/<table[\s\S]*?<\/table>/gi, (table) => parseTableFromHtml(table))
     // Remove HTML tags
     .replace(/<[^>]*>/g, ' ')
     // Decode common HTML entities
@@ -80,6 +84,29 @@ function parseHtml(content: string): string {
     .replace(/\s+/g, ' ')
     .trim();
   return text;
+}
+
+/**
+ * Convert HTML <table> elements to markdown-style grid text.
+ * Each table becomes rows of cells separated by " | "; tables are separated
+ * by blank lines. No Table type is created; plain-text extraction is the
+ * baseline. Regex fallback — no cheerio dependency.
+ */
+export function parseTableFromHtml(html: string): string {
+  const tables = html.match(/<table[\s\S]*?<\/table>/gi) || [];
+  return tables.map((table) => tableToGrid(table)).join('\n\n');
+}
+
+function tableToGrid(table: string): string {
+  const rows = table.match(/<tr[\s\S]*?<\/tr>/gi) || [];
+  return rows
+    .map((row) => {
+      const cells = row.match(/<(th|td)[\s\S]*?<\/\1>/gi) || [];
+      return cells
+        .map((cell) => cell.replace(/<[^>]*>/g, '').trim())
+        .join(' | ');
+    })
+    .join('\n');
 }
 
 /**
@@ -173,6 +200,23 @@ async function parseEml(buffer: Buffer): Promise<string> {
   const parsed = await simpleParser(buffer);
   const parts = [parsed.subject ?? '', parsed.text ?? ''].filter(Boolean);
   return parts.join('\n');
+}
+
+/**
+ * Parse an XLSX buffer by reading every sheet and converting each to CSV via
+ * SheetJS. Cell values are returned as plain text; formulas, styles, and
+ * charts are not preserved in this baseline.
+ */
+async function parseXlsx(buffer: Buffer): Promise<string> {
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const sheets = workbook.SheetNames.map((name) => {
+    const worksheet = workbook.Sheets[name];
+    if (!worksheet) {
+      return '';
+    }
+    return XLSX.utils.sheet_to_csv(worksheet);
+  });
+  return sheets.join('\n');
 }
 
 /**
@@ -302,6 +346,9 @@ export async function ingestBuffer(
         break;
       case '.eml':
         content = await parseEml(buffer);
+        break;
+      case '.xlsx':
+        content = await parseXlsx(buffer);
         break;
       default:
         return {
