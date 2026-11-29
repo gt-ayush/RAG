@@ -263,10 +263,12 @@ The following phases are planned future work. Phases 24, 25, 26 complete; phases
   - Indicate insufficient-context states explicitly ("Insufficient retrieved evidence…") and avoid unsupported claims (answer labeled "Grounded in retrieved evidence").
   - Follows modern-web-guidance `accessibility` (semantic `<main>` landmark, skip link, ordered list for ranked citations, proper heading hierarchy, focus-visible focus rings, 24px+ touch targets).
 
-- **27.4 Document upload interface**
-  - Add file upload form calling `POST /documents` (Phase 22 endpoint).
-  - Support text formats already handled by `src/ingest.ts`.
-  - Report parse status (ok/empty/unsupported/error) explicitly in the UI; do not silently drop documents.
+- **27.4 Document upload interface** — Complete
+  - File upload form calls the existing `POST /documents` endpoint (Phase 22) via `multipart/form-data` with a `file` field.
+  - Reports parse status explicitly (ok/empty/unsupported/error) via an error banner and success status, never silently dropping documents.
+  - Success shows document ID, source, chunk count, and upserted count.
+  - Follows modern-web-guidance `forms` (semantic `<form>`, `enctype="multipart/form-data"`, `<label>` `for`/`id`, `required`, `e.preventDefault()`, `new FormData(form)`, disable submit after valid submission, validate on submit).
+  - Sanitizes document metadata before injecting into the DOM to prevent XSS.
 
 - **27.5 Tenant & context views**
   - Tenant selection/context display for multi-tenant deployments.
