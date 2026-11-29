@@ -12,6 +12,8 @@
         --muted: #666666;
         --border: #cccccc;
         --focus: #0b57d0;
+        --error: #c62828;
+        --ok: #2e7d32;
       }
       * { box-sizing: border-box; }
       html { lang: en; }
@@ -26,13 +28,16 @@
       }
       .container { max-width: 800px; margin: 0 auto; }
       h1 { font-size: 1.5rem; margin-block-end: 1rem; }
+      p { margin: 0 0 1rem; }
+
+      /* --- Form (modern-web-guidance: forms) --- */
       .search-form { display: flex; flex-direction: column; gap: 0.5rem; margin-block-end: 1.5rem; }
       .field { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; margin-block-end: 1.5rem; }
       label {
         font-weight: 600;
         font-size: 0.9rem;
       }
-      input[type="search"], textarea {
+      input[type="search"], input[type="number"], textarea {
         font: inherit;
         font-size: max(1rem, 1em);
         padding: 0.75rem;
@@ -43,9 +48,17 @@
         border-radius: 4px;
         background: var(--bg);
       }
-      input[type="search"]:focus-visible, textarea:focus-visible {
+      input[type="search"]:focus-visible,
+      input[type="number"]:focus-visible,
+      textarea:focus-visible {
         outline: 3px solid var(--focus);
         outline-offset: 2px;
+      }
+      input:user-invalid {
+        border-color: var(--error);
+      }
+      input:user-invalid ~ .error-msg {
+        display: block;
       }
       button[type="submit"] {
         font: inherit;
@@ -69,8 +82,11 @@
         cursor: pointer;
         color: var(--muted);
       }
+
+      /* --- Results --- */
       .results { margin-top: 1.5rem; }
       .results h2 { font-size: 1.1rem; margin-block-end: 0.5rem; }
+
       .citation {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -81,22 +97,52 @@
       }
       .citation .source { font-weight: 600; margin-block-end: 0.25rem; }
       .citation .chunk { color: var(--muted); }
+
       .insufficient { color: var(--muted); font-style: italic; }
+
+      /* --- Status / errors (modern-web-guidance: accessible-error-announcement) --- */
+      #announcer {
+        position: absolute !important;
+        clip-path: inset(50%) !important;
+        overflow: hidden !important;
+        width: 1px !important;
+        height: 1px !important;
+        margin: -1px !important;
+        padding: 0 !important;
+        border: 0 !important;
+        white-space: nowrap !important;
+      }
       .status { margin-block-end: 0.5rem; font-weight: 600; }
-      .status.ok { color: #2e7d32; }
-      .status.error { color: #c62828; }
-      .error-msg { color: #c62828; font-size: 0.9rem; margin-block-end: 1rem; }
+      .status.ok { color: var(--ok); }
+      .status.error { color: var(--error); }
+      .error-banner {
+        background: #fdecec;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 0.75rem;
+        margin-block-end: 1rem;
+        color: var(--error);
+        font-size: 0.9rem;
+      }
+      .error-msg {
+        color: var(--error);
+        font-size: 0.9rem;
+        display: none;
+      }
       @media (pointer: coarse) {
-        input[type="search"], textarea, button[type="submit"], button[type="button"] {
+        input[type="search"], input[type="number"], textarea, button[type="submit"], button[type="button"] {
           min-height: 52px;
         }
       }
     </style>
   </head>
   <body>
+    <!-- One polite live region for the page (accessible-error-announcement). -->
+    <div id="announcer" aria-live="polite"></div>
+
     <div class="container">
       <h1>RAG Query</h1>
-      <p id="form-hint">Enter a question to search your documents. Answers are grounded in retrieved evidence with citations.</p>
+      <p id="form-hint">Enter a question to search your documents. Answers are grounded in retrieved evidence, shown with citations.</p>
 
       <form id="query-form" novalidate aria-labelledby="form-hint">
         <div class="field">
@@ -110,10 +156,11 @@
             spellcheck="false"
             enterkeyhint="done"
             required
-            aria-describedby="query-help query-error"
+            data-error="query-error"
+            aria-describedby="query-help"
           />
           <span id="query-help" class="hint">Ask anything about your indexed documents.</span>
-          <span id="query-error" class="error-msg" aria-live="polite"></span>
+          <span id="query-error" class="error-msg">Please enter a question.</span>
         </div>
 
         <div class="field" style="margin-block-end: 0;">
@@ -124,8 +171,11 @@
         <button type="submit">Ask</button>
       </form>
 
+      <div id="error-banner" class="error-banner" hidden></div>
+
       <div class="results" id="results" hidden>
         <h2>Answer</h2>
+        <p class="status" id="answer-status" hidden></p>
         <div id="answer" aria-live="polite"></div>
         <div id="citations"></div>
       </div>
@@ -137,28 +187,91 @@
         const queryInput = document.getElementById('query');
         const topKInput = document.getElementById('topK');
         const queryError = document.getElementById('query-error');
+        const errorBanner = document.getElementById('error-banner');
+        const announcer = document.getElementById('announcer');
         const results = document.getElementById('results');
+        const answerStatus = document.getElementById('answer-status');
         const answerEl = document.getElementById('answer');
         const citationsEl = document.getElementById('citations');
 
-        function clearError() {
+        /* --- accessible-error-announcement: sync aria-invalid with :user-invalid --- */
+        const linkError = (el, shown) => {
+          const errorId = el.dataset.error;
+          if (!errorId) return;
+          const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== errorId);
+          if (shown) ids.push(errorId);
+          if (ids.length) el.setAttribute('aria-describedby', ids.join(' '));
+          else el.removeAttribute('aria-describedby');
+        };
+
+        const syncAria = (el, announce = false) => {
+          if (!el.matches?.('input, select, textarea')) return;
+          const invalid = el.matches(':user-invalid');
+          if (invalid) {
+            el.setAttribute('aria-invalid', 'true');
+            linkError(el, true);
+            if (announce) announcer.textContent = el.labels?.[0]?.textContent + ': ' + document.getElementById(el.dataset.error)?.textContent;
+          } else {
+            el.setAttribute('aria-invalid', 'false');
+            linkError(el, false);
+          }
+        };
+
+        document.querySelectorAll('input, select, textarea').forEach((el) => syncAria(el));
+        document.addEventListener('blur', (e) => syncAria(e.target, true), true);
+        document.addEventListener('input', (e) => {
+          if (e.target.hasAttribute('aria-invalid')) syncAria(e.target);
+        });
+        document.addEventListener('change', (e) => syncAria(e.target, true), true);
+        document.addEventListener('invalid', (e) => {
+          syncAria(e.target);
+        }, true);
+
+        function clearErrors() {
           queryError.textContent = '';
+          queryError.style.display = 'none';
+          errorBanner.hidden = true;
+          errorBanner.textContent = '';
           queryInput.setAttribute('aria-invalid', 'false');
+          linkError(queryInput, false);
         }
 
-      function showError(message) {
+        function showFieldError(message) {
           queryError.textContent = message;
+          queryError.style.display = 'block';
           queryInput.setAttribute('aria-invalid', 'true');
+          linkError(queryInput, true);
+          announcer.textContent = message;
           queryInput.focus();
-      }
+        }
+
+        function showServerError(message) {
+          errorBanner.textContent = message;
+          errorBanner.hidden = false;
+          announcer.textContent = message;
+        }
+
+        function escapeHtml(str) {
+          const div = document.createElement('div');
+          div.textContent = str;
+          return div.innerHTML;
+        }
+
+        function formatMeta(citation) {
+          const parts = [];
+          if (citation.page !== undefined) parts.push('page ' + citation.page);
+          if (citation.section) parts.push(citation.section);
+          if (parts.length > 0) return ' (' + parts.join(', ') + ')';
+          return '';
+        }
 
         async function handleSubmit(event) {
           event.preventDefault();
-          clearError();
+          clearErrors();
 
           const query = queryInput.value.trim();
           if (!query) {
-            showError('Please enter a question.');
+            showFieldError('Please enter a question.');
             return;
           }
 
@@ -177,14 +290,14 @@
 
             if (!response.ok) {
               const err = await response.json().catch(() => ({ error: { code: 'unknown', message: String(response.status) } }));
-              showError(err.error?.message || 'Request failed.');
+              showServerError(err.error?.message || 'Request failed (' + response.status + ').');
               return;
             }
 
             const data = await response.json();
             renderAnswer(data);
           } catch (err) {
-            showError('Network error. Is the server running?');
+            showServerError('Network error. Is the server running?');
           } finally {
             submitBtn.disabled = false;
             submitBtn.textContent = 'Ask';
@@ -194,6 +307,11 @@
         function renderAnswer(data) {
           const answer = data.answer;
           results.hidden = false;
+
+          // System/user/evidence separation: label the answer as grounded in retrieved evidence,
+          // never implying the UI itself originated the claims.
+          answerStatus.hidden = false;
+          answerStatus.textContent = 'Grounded in retrieved evidence.';
 
           if (answer.insufficientContext || !answer.text) {
             answerEl.innerHTML = '<span class="insufficient">Insufficient retrieved evidence to answer your question.</span>';
@@ -205,24 +323,16 @@
           if (answer.citations && answer.citations.length > 0) {
             const h2 = document.createElement('h2');
             h2.textContent = 'Sources';
-            h2.style.fontSize = '1.1rem';
-            h2.style.marginBlockEnd = '0.5rem';
             citationsEl.appendChild(h2);
             for (const citation of answer.citations) {
               const card = document.createElement('div');
               card.className = 'citation';
               card.innerHTML =
-                '<div class="source">' + escapeHtml(citation.source) + '</div>' +
-                '<div class="chunk">' + escapeHtml(citation.chunkId) + '</div>';
+                '<div class="source">' + escapeHtml(citation.source) + formatMeta(citation) + '</div>' +
+                '<div class="chunk">chunk ' + escapeHtml(citation.chunkId) + '</div>';
               citationsEl.appendChild(card);
             }
           }
-        }
-
-        function escapeHtml(str) {
-          const div = document.createElement('div');
-          div.textContent = str;
-          return div.innerHTML;
         }
 
         form.addEventListener('submit', handleSubmit);
