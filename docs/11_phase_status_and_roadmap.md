@@ -47,10 +47,10 @@ This document records (a) which implementation phases are complete for the **loc
 
 ## Known Baseline Limits (Do Not Overstate)
 
-- Supported ingestion formats: `.txt`, `.md`, `.markdown`, `.text` (plain text), `.html`, `.htm` (HTML), `.json` (JSON), `.csv` (CSV), `.pdf` (PDF, best-effort text extraction from uncompressed streams only)
-- Unsupported ingestion formats: DOCX, EML, XLSX, OCR (image-to-text), table parsing with layout preservation
+- Supported ingestion formats: `.txt`, `.md`, `.markdown`, `.text` (plain text), `.html`, `.htm` (HTML), `.json` (JSON), `.csv` (CSV), `.pdf` (PDF, best-effort text extraction from uncompressed streams only), `.docx` (DOCX via mammoth), `.eml` (EML via mailparser), `.xlsx` (XLSX via SheetJS), HTML tables via regex grid conversion
+- Unsupported ingestion formats: OCR (image-to-text)
 - PDF parsing is best-effort: handles uncompressed content streams only; compressed streams or complex encodings may not extract text correctly
-- No binary file read path beyond PDF; DOCX/XLSX/EML are zip-based binary formats requiring Buffer-based parsing
+- Binary read path: `ingestBuffer(sourcePath, buffer)` reads binary formats (DOCX/XLSX/EML are zip-based) without corrupting them via UTF-8 readFile
 - No real embedding, LLM, or vector-database adapters wired by default; `MemoryVectorStore` only; no durable persistence
 - No production service/runtime (the `src/server.ts` HTTP server is implemented but not deployed)
 - Multi-tenancy, erasure cascade, and residency are local primitives/tests only
@@ -64,7 +64,7 @@ This document records (a) which implementation phases are complete for the **loc
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass (exit 0) |
-| `npm test` | pass — 34 test files, 344 tests |
+| `npm test` | pass — 34 test files, 369 tests |
 | `npm run build` | pass (exit 0) |
 | `npm run evaluate` | pass (exit 0) |
 | `node scripts/benchmark-smoke.mjs` | pass (exit 0) |
@@ -82,7 +82,7 @@ Re-run these commands after any change; do not carry forward stale results.
 
 **No remaining sub-phases in the baseline.** All 20 phases are complete.
 
-The following phases are planned future work. Phase 25 is complete; phases 21–24 remain planned.
+The following phases are planned future work. Phases 24, 25, 26 complete; phases 21, 22, 23, 27 remain planned.
 
 ---
 
@@ -92,9 +92,10 @@ The following phases are planned future work. Phase 25 is complete; phases 21–
 
 #### Sub-phases:
 
-- **21.1 Streaming LLM Provider**
-  - Add `streamGenerate` method to the `LanguageModel` interface and `HttpLLMProvider` implementation that emits SSE-style chunk deltas from the provider’s streaming endpoint.
-  - Implement SSE chunk parsing (strip `data: ` prefixes, handle `[DONE]` markers, handle connection errors with fail-closed fallback to non-streaming generate).
+- **21.1 Streaming LLM Provider** — Complete
+  - Added `streamGenerate` method to the `LanguageModel` interface and `HttpLLMProvider` implementation that emits SSE-style chunk deltas from the provider's streaming endpoint.
+  - SSE chunk parsing: strips `data: ` prefixes, handles `[DONE]` markers, skips malformed/non-content lines, handles connection errors with fail-closed fallback to non-streaming generate.
+  - Added 8 tests in `tests/llm-provider.test.ts` (deltas, headers, malformed lines, non-ok response, connection error, timeout, contract).
 - **21.2 SSE Streaming Endpoint**
   - Add `POST /query/stream` endpoint to `src/server.ts` that streams Server-Sent Events with event types `sources`, `token`, `done`, and `error`.
   - Ensure authorization, rate limiting, quota, and residency checks run before any token is streamed (fail-closed).
@@ -187,47 +188,42 @@ The following phases are planned future work. Phase 25 is complete; phases 21–
 
 **Goal:** Extend `src/ingest.ts` to parse the ingestion formats that remain unsupported after Phase 22 (which covers HTML/JSON/CSV/PDF best-effort): DOCX, EML, XLSX, and table parsing with layout preservation. OCR is excluded pending explicit dependency authorization (paid API or heavy WASM binaries).
 
-**Prerequisite:** Dependency authorization for `pdf-parse`, `mammoth`, `xlsx`, `mailparser`, or `cheerio` per AGENTS.md §10/§16.1. None of these are installed; adding them requires explicit justification and approval.
+**Prerequisite:** Dependency authorization for `mammoth`, `xlsx`, `mailparser` per AGENTS.md §10/§16.1 — all installed and authorized; `cheerio` not required (regex fallback used). OCR excluded without authorization.
 
 #### Sub-phases:
 
-- **26.1 Documentation Correction — Baseline Limits**
-  - Update `docs/14_release_readiness.md` §4.1 and `docs/11_phase_status_and_roadmap.md` "Known Baseline Limits" to state: HTML/JSON/CSV supported; PDF supported but best-effort; DOCX/EML/XLSX/OCR/tables unsupported.
-  - Correct `SUPPORTED_TEXT_EXTENSIONS` naming (includes `.pdf`, a binary format) — rename or add a binary-companion set when adding DOCX/XLSX/EML.
-  - **Status:** Complete (this change).
+- **26.1 Documentation Correction — Baseline Limits** — Complete
+  - Updated `docs/14_release_readiness.md` §4.1 and this document "Known Baseline Limits" to state: HTML/JSON/CSV supported; PDF supported but best-effort; DOCX/EML/XLSX/HTML-tables supported; OCR unsupported.
+  - Split `SUPPORTED_TEXT_EXTENSIONS` into `SUPPORTED_TEXT_EXTENSIONS` (text, UTF-8) and `SUPPORTED_BINARY_EXTENSIONS` (binary, Buffer) to correct the misleading name that included `.pdf`.
+  - `src/ingest.ts` updated; typecheck/test/build pass.
 
-- **26.2 Binary File Read Path (`ingestBuffer`)**
-  - Add `ingestBuffer(sourcePath: string, buffer: Buffer, options?)` to `src/ingest.ts` for binary formats (DOCX/XLSX/EML are zip-based; utf8 `readFile` corrupts them).
-  - `parseSourceFile` dispatches to `ingestBuffer` for binary extensions; text formats keep `readFile(..., 'utf8')`.
-  - Add tests for Buffer-based ingestion with binary fixtures.
-  - **Dependency:** None (uses `node:fs/promises`).
+- **26.2 Binary File Read Path (`ingestBuffer`)** — Complete
+  - Added `ingestBuffer(sourcePath: string, buffer: Buffer, options?)` to `src/ingest.ts` for binary formats; `parseSourceFile` dispatches binary extensions to `ingestBuffer`, text formats keep `readFile(..., 'utf8')`.
+  - Tests added for Buffer-based ingestion with PDF fixtures (ok/empty/unsupported).
+  - Dependency: None (uses `node:fs/promises`).
 
-- **26.3 DOCX Parser**
-  - Add `parseDocx(buffer: Buffer): string` to `src/ingest.ts` extracting text from wordprocessingML XML inside the DOCX zip.
-  - Register `.docx` in the supported extensions set; add switch case in `parseSourceFile`.
-  - Add tests in `tests/ingest.test.ts` with a DOCX fixture; assert parse status, non-empty content, contentHash present.
-  - **Dependency:** `mammoth` (pure JS, MIT) — requires authorization before install.
+- **26.3 DOCX Parser** — Complete
+  - Added `parseDocx(buffer: Buffer)` extracting wordprocessingML text via `mammoth`; registered `.docx`; switch case in `ingestBuffer`.
+  - Tests added with DOCX fixture (ok/empty/disk dispatch).
+  - Dependency: `mammoth` (installed, MIT).
 
-- **26.4 EML Parser**
-  - Add `parseEml(buffer: Buffer): string` to `src/ingest.ts` parsing RFC 822/MIME email (headers + body, attachments listed not parsed).
-  - Register `.eml` in the supported extensions set; add switch case.
-  - Add tests with an EML fixture.
-  - **Dependency:** `mailparser` (pure JS, MIT) — requires authorization before install.
+- **26.4 EML Parser** — Complete
+  - Added `parseEml(buffer: Buffer)` parsing RFC 822/MIME via `mailparser` (subject + text body; attachments not parsed); registered `.eml`; switch case.
+  - Tests added with EML fixture (ok/empty/disk dispatch).
+  - Dependency: `mailparser` (installed, MIT).
 
-- **26.5 XLSX Parser**
-  - Add `parseXlsx(buffer: Buffer): string` to `src/ingest.ts` extracting cell values from spreadsheetML.
-  - Register `.xlsx` in the supported extensions set; add switch case.
-  - Add tests with an XLSX fixture.
-  - **Dependency:** `xlsx` / `sheetjs` (community edition) — license review required before install.
+- **26.5 XLSX Parser** — Complete
+  - Added `parseXlsx(buffer: Buffer)` extracting cell values via `XLSX.read` + `sheet_to_csv`; registered `.xlsx`; switch case.
+  - Tests added with XLSX fixture (ok/empty/disk dispatch).
+  - Dependency: `xlsx` (SheetJS, installed; license reviewed).
 
-- **26.6 Table Parsing (HTML tables only)**
-  - Add `parseTableFromHtml(html: string): string` converting HTML `<table>` elements to markdown-style grid text.
-  - Does not create a `Table` type; plain-text extraction is the baseline (see Lens 2 finding #6).
-  - Reuses existing HTML parse path; no new extension.
-  - Add tests with an HTML table fixture.
-  - **Dependency:** `cheerio` (pure JS, MIT) — optional; can use regex fallback if not installed.
+- **26.6 Table Parsing (HTML tables only)** — Complete
+  - Added `parseTableFromHtml(html)` converting HTML `<table>` to markdown-style grid text via regex fallback (no `cheerio`); wired into `parseHtml` so HTML ingestion preserves tables.
+  - No `Table` type created; plain-text extraction baseline.
+  - Tests added with HTML table fixture (single/multiple/no table + disk dispatch).
+  - Dependency: none (regex fallback).
 
-**Exit criteria:** Each format parses to plain text with traceable metadata (source, contentHash); malformed/empty documents return `status: 'error'` or `'empty'` (never silently dropped); typecheck/test/build pass after each sub-phase; no paid APIs used; OCR excluded.
+**Exit criteria met:** Each format parses to plain text with traceable metadata (source, contentHash); malformed/empty documents return `status: 'error'` or `'empty'` (never silently dropped); typecheck/test/build/evaluate pass after each sub-phase; no paid APIs used; OCR excluded.
 
 ---
 
@@ -290,7 +286,7 @@ The following phases are planned future work. Phase 25 is complete; phases 21–
 - **Phase 23** requires Phase 11 retrieval quality infrastructure and Phase 10 persistent store for document text access.
 - **Phase 24** requires Phase 15 runtime controls and Phase 18 durable state.
 - **Phase 25** requires Phases 15–24 complete; explicit user authorization before running live smoke tests against real providers.
-- **Phase 26** requires Phase 22 (rich ingestion intent) completed or superseded; explicit dependency authorization for `mammoth`, `xlsx`, `mailparser`, or `cheerio` per AGENTS.md §10/§16.1; OCR excluded without authorization.
+- **Phase 26** requires Phase 22 (rich ingestion intent) completed or superseded; dependency authorization for `mammoth`, `xlsx`, `mailparser` per AGENTS.md §10/§16.1 (all installed and authorized); OCR excluded without authorization. Phase 26 complete.
 - **Phase 27** requires Phase 22 (document upload endpoint) or an equivalent API boundary; explicit justification for any UI framework per AGENTS.md §3; UI calls existing HTTP endpoints only — no new backend providers or stores.
 
 ## Working Rules for Future Phases
